@@ -2,13 +2,15 @@
  * Hono app on :8787: demo merchants, faucet, relayer proxy, health. Routes are added by their own tasks
  * (R4.03–R4.09); this is the skeleton that validates the env and refuses to boot with a bad one.
  *
- * Roadmap: R4.02 · Design: ARCHITECTURE.md §8.4
+ * Roadmap: R4.02, R4.03 · Design: ARCHITECTURE.md §8.5
  */
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
 import { Hono } from 'hono';
 import { parseServerEnv, type ServerEnv } from './env.js';
+import { createFacilitator } from './facilitator.js';
+import { articleRoutes } from './routes/article.js';
 
 export function createApp(env: ServerEnv): Hono {
   const app = new Hono();
@@ -19,6 +21,9 @@ export function createApp(env: ServerEnv): Hono {
     c.header('Referrer-Policy', 'no-referrer');
   });
   app.get('/ping', (c) => c.json({ ok: true, network: env.config.network }));
+  // One in-process facilitator (D23) settles every x402 route.
+  const facilitator = createFacilitator(env);
+  app.route('/', articleRoutes(env, facilitator.client));
   return app;
 }
 
