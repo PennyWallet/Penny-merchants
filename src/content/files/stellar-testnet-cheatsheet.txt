@@ -1,0 +1,14 @@
+Penny demo download: Stellar testnet cheat sheet
+================================================
+
+You paid 0.25 USDC for this file. That is above Penny's 0.10 USDC auto-pay limit,
+so Penny asked you first, every time, even on a trusted site.
+
+Testnet facts
+- Network passphrase: Test SDF Network ; September 2015
+- Ledgers close every few seconds; never count fixed ledgers for expiry.
+- USDC has 7 decimals: 0.25 USDC = 2500000 base units.
+- A G-address needs a USDC trustline before it can receive USDC.
+- Smart accounts are C-addresses; their rules and limits live on-chain.
+
+This is a demo file. Nothing here is financial advice.
