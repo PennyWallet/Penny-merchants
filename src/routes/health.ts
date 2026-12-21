@@ -5,10 +5,10 @@
  * - `facilitator`: supports stellar:testnet, and its fee account exists with enough XLM to pay settles.
  * - `faucet`: holds at least one claim (2 USDC).
  * - `trustlines`: every merchant G-address has a USDC trustline (else settlement fails).
- * - `relayer`: `skipped` until `/relay` exists (R4.07); never shows the key.
+ * - `relayer`: /relay's sponsor account (D24) exists with enough XLM; `skipped` when no sponsor is set.
  * 200 when every non-skipped check is ok, else 503. Only public addresses appear in the body.
  *
- * Roadmap: R4.08 · Req: M7 · Design: ARCHITECTURE.md §8.5, B12
+ * Roadmap: R4.08, R4.07 · Req: M7 · Design: ARCHITECTURE.md §8.5, B12
  */
 import type { FacilitatorClient } from '@x402/core/server';
 import { Asset, Keypair, rpc, xdr } from '@stellar/stellar-sdk';
@@ -18,6 +18,8 @@ import { FAUCET_AMOUNT } from './faucet.js';
 
 /** 5 XLM: a smart-account settle has cost up to 0.38 XLM (spike V1), so this covers a demo day. */
 export const MIN_FACILITATOR_STROOPS = 50_000_000n;
+/** 20 XLM: ten relayed transactions at the relay's fee ceiling. */
+export const MIN_RELAY_SPONSOR_STROOPS = 200_000_000n;
 const CHECK_TIMEOUT_MS = 8_000;
 
 export interface HealthProbe {
@@ -100,11 +102,18 @@ export function healthRoutes(
         ? ok()
         : fail('merchant_trustline_missing', { merchants: missing.join(',') });
     },
-    relayer: () =>
-      Promise.resolve<CheckResult>({
-        status: 'skipped',
-        reason: env.relayerApiKey === undefined ? 'relayer_key_missing' : 'relay_route_not_built',
-      }),
+    relayer: async () => {
+      if (env.relaySponsorSecret === undefined) {
+        return { status: 'skipped', reason: 'relay_sponsor_missing' };
+      }
+      const address = Keypair.fromSecret(env.relaySponsorSecret).publicKey();
+      const xlm = await probe.xlmBalance(address);
+      if (xlm === undefined) return fail('relay_sponsor_account_missing', { address });
+      if (xlm < MIN_RELAY_SPONSOR_STROOPS) {
+        return fail('relay_sponsor_low_xlm', { address, stroops: xlm.toString() });
+      }
+      return ok({ address });
+    },
   };
 
   const app = new Hono();

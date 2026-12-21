@@ -23,6 +23,7 @@ export const VALID: Record<string, string> = {
   FACILITATOR_SECRET: secret(),
   FACILITATOR_MAX_FEE_STROOPS: '5000000',
   RELAYER_API_KEY: 'relayer-key-for-tests',
+  RELAY_SPONSOR_SECRET: secret(),
   FAUCET_SECRET: secret(),
   MERCHANT_ARTICLE_SECRET: secret(),
   MERCHANT_AI_SECRET: secret(),
