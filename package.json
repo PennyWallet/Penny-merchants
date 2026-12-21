@@ -12,11 +12,13 @@
   "dependencies": {
     "@hono/node-server": "^2.1.13",
     "@penny/core": "workspace:*",
+    "@stellar/mpp": "~0.7.1",
     "@stellar/stellar-sdk": "~17.4.0",
     "@x402/core": "~2.34.0",
     "@x402/hono": "~2.34.0",
     "@x402/stellar": "~2.34.0",
     "hono": "^4.13.27",
+    "mppx": "~0.6.31",
     "zod": "^4.6.7"
   }
 }
