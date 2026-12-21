@@ -1,8 +1,44 @@
 /**
- * Hono app on :8787: demo merchants, faucet, relayer proxy, health.
+ * Hono app on :8787: demo merchants, faucet, relayer proxy, health. Routes are added by their own tasks
+ * (R4.03–R4.09); this is the skeleton that validates the env and refuses to boot with a bad one.
  *
- * Roadmap: R4.02
- * Status: scaffold stub. Implement per ROADMAP.md, then update ROADMAP.md.
+ * Roadmap: R4.02 · Design: ARCHITECTURE.md §8.4
  */
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { serve } from '@hono/node-server';
+import { Hono } from 'hono';
+import { parseServerEnv, type ServerEnv } from './env.js';
 
-export {};
+export function createApp(env: ServerEnv): Hono {
+  const app = new Hono();
+  // Only the hub origins may call the API from a browser (the PWA and the extension use fetch).
+  app.use('*', async (c, next) => {
+    await next();
+    c.header('X-Content-Type-Options', 'nosniff');
+    c.header('Referrer-Policy', 'no-referrer');
+  });
+  app.get('/ping', (c) => c.json({ ok: true, network: env.config.network }));
+  return app;
+}
+
+/** Loads the hub's .env (never printed), validates it, and starts listening. */
+export function start(processEnv: NodeJS.ProcessEnv = process.env): ReturnType<typeof serve> {
+  const env = parseServerEnv(processEnv);
+  const app = createApp(env);
+  return serve({ fetch: app.fetch, port: env.port }, (info) => {
+    console.log(`Penny merchants on http://localhost:${info.port} (stellar:testnet)`);
+  });
+}
+
+const isMain = process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1];
+if (isMain) {
+  const envFile = fileURLToPath(new URL('../../../.env', import.meta.url));
+  if (existsSync(envFile)) process.loadEnvFile(envFile);
+  try {
+    start();
+  } catch (e) {
+    console.error(e instanceof Error ? e.message : 'Invalid environment');
+    process.exit(1);
+  }
+}
