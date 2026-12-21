@@ -2,7 +2,7 @@
  * Hono app on :8787: demo merchants, faucet, relayer proxy, health. Routes are added by their own tasks
  * (R4.03–R4.09); this is the skeleton that validates the env and refuses to boot with a bad one.
  *
- * Roadmap: R4.02, R4.03, R4.05, R4.06 · Design: ARCHITECTURE.md §8.5
+ * Roadmap: R4.02, R4.03, R4.05, R4.06, R4.08 · Design: ARCHITECTURE.md §8.5
  */
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +13,7 @@ import { createFacilitator } from './facilitator.js';
 import { articleRoutes } from './routes/article.js';
 import { faucetRoutes, rpcFaucetChain } from './routes/faucet.js';
 import { fileRoutes } from './routes/files.js';
+import { healthRoutes, rpcHealthProbe } from './routes/health.js';
 
 export function createApp(env: ServerEnv): Hono {
   const app = new Hono();
@@ -28,6 +29,10 @@ export function createApp(env: ServerEnv): Hono {
   app.route('/', articleRoutes(env, facilitator.client));
   app.route('/', fileRoutes(env, facilitator.client));
   app.route('/', faucetRoutes(env, { chain: rpcFaucetChain(env) }));
+  app.route(
+    '/',
+    healthRoutes(env, { probe: rpcHealthProbe(env), facilitator: facilitator.client }),
+  );
   return app;
 }
 
