@@ -2,11 +2,11 @@
 
 This repo holds the demo merchants server (`@penny/merchants`, Hono): `/article` (x402), `/ai/answer` (MPP), `/files` (x402), `POST /faucet`, `POST /relay`, `GET /health` on :8787.
 
-It is one of the component repos of **[Penny](https://github.com/Teescom/Penny)**, a wallet that pays HTTP 402 requests (x402 and MPP) on **Stellar testnet** in USDC. It's mounted as a git submodule at `apps/merchants/` in the hub, and it **is not meant to be built on its own**: it depends on sibling workspace packages, the hub's `pnpm-workspace.yaml`, its lockfile and its TypeScript and ESLint config.
+It is one of the component repos of **[Penny](https://github.com/PennyWallet/Penny)**, a wallet that pays HTTP 402 requests (x402 and MPP) on **Stellar testnet** in USDC. It's mounted as a git submodule at `apps/merchants/` in the hub, and it **is not meant to be built on its own**: it depends on sibling workspace packages, the hub's `pnpm-workspace.yaml`, its lockfile and its TypeScript and ESLint config.
 
 ## Work on it
 ```bash
-git clone --recurse-submodules https://github.com/Teescom/Penny.git
+git clone --recurse-submodules https://github.com/PennyWallet/Penny.git
 cd Penny
 pnpm install
 pnpm --filter @penny/merchants dev
