@@ -12,7 +12,9 @@ import { paymentMiddleware, x402ResourceServer } from '@x402/hono';
 import { ExactStellarScheme } from '@x402/stellar/exact/server';
 import type { MiddlewareHandler } from 'hono';
 import { cors } from 'hono/cors';
+import { FILE_SHOP, PUBLICATION } from '../content/catalogue.js';
 import type { ServerEnv } from '../env.js';
+import { BASE_CSS } from './theme.js';
 
 export interface PaidRoute {
   /** `@x402/hono` pattern, e.g. `GET /article/:slug`. */
@@ -43,27 +45,115 @@ function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 }
 
+const PAYWALL_CSS = `
+body { min-height: 100vh; min-height: 100svh; display: flex; flex-direction: column; }
+.top { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem 1.5rem; flex-wrap: wrap;
+  padding-top: 1.25rem; padding-bottom: 0.9rem; }
+.wordmark { font: 700 clamp(1.5rem, 3.4vw, 2rem)/1 var(--serif); letter-spacing: -0.03em; }
+.top > span:last-child { color: var(--ink-2); font-size: 0.95rem; }
+main { flex: 1; display: grid; gap: clamp(2.5rem, 6vw, 5rem); align-content: center;
+  padding-top: clamp(2.5rem, 7vw, 5rem); padding-bottom: clamp(3rem, 7vw, 5rem); }
+@media (min-width: 900px) { main { grid-template-columns: 7fr 5fr; align-items: end; } }
+h1 { font: 600 clamp(2.2rem, 5vw, 3.75rem)/1 var(--serif); letter-spacing: -0.03em; }
+h1 .code { display: block; font-size: clamp(6.5rem, 22vw, 15rem); line-height: 0.82; letter-spacing: -0.06em;
+  color: var(--accent); margin-bottom: 0.15em; }
+h1 .code span { display: inline-block; animation: rise 800ms var(--ease-out) both; }
+h1 .code span:nth-child(2) { animation-delay: 90ms; }
+h1 .code span:nth-child(3) { animation-delay: 180ms; }
+.say { margin-top: 1.75rem; max-width: 34rem; font: 400 clamp(1.1rem, 1.6vw, 1.25rem)/1.5 var(--serif); }
+.ticket { background: var(--paper-2); padding: clamp(1.4rem, 3vw, 2rem); animation: rise 800ms var(--ease-out) 300ms both; }
+.ticket dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 0.7rem 1.5rem; }
+.ticket dt { color: var(--ink-2); }
+.ticket dd { margin: 0; font-weight: 600; text-align: right; overflow-wrap: anywhere; }
+.ticket .amount { font: 700 clamp(2rem, 4vw, 2.6rem)/1 var(--serif); letter-spacing: -0.02em; }
+.ticket p { margin-top: 1.6rem; }
+.ticket .btn { margin-top: 1rem; }
+.note { color: var(--ink-2); font-size: 0.95rem; }
+.ticket .note { margin-top: 1.25rem; }
+footer { padding-bottom: 2rem; }
+.shop-files { --paper: #14211b; --paper-2: #1d2e26; --ink: #f1efe9; --ink-2: #b9c4bd; --accent: #a6dcbc;
+  --accent-ink: #14211b; --accent-hover: #c4ead3; color-scheme: dark; }
+.shop-files .wordmark { font-family: var(--sans); font-weight: 750; letter-spacing: -0.04em; }
+.shop-files .bar { background: var(--accent); }
+`;
+
+interface Storefront {
+  name: string;
+  noun: string;
+  className: string;
+}
+
+/** Which demo shop a paid URL belongs to, from its path; anything else gets the umbrella name. */
+function storefront(resource: string): Storefront {
+  let path = '';
+  try {
+    path = new URL(resource).pathname;
+  } catch {
+    path = '';
+  }
+  if (path.startsWith('/article/')) {
+    return { name: PUBLICATION.name, noun: 'This article', className: 'shop-article' };
+  }
+  if (path.startsWith('/files/')) {
+    return { name: FILE_SHOP.name, noun: 'This file', className: 'shop-files' };
+  }
+  return { name: 'Penny demo merchants', noun: '', className: 'shop-article' };
+}
+
+/** A short form of a Stellar address for display: first and last four characters. */
+function shortAddress(address: string): string {
+  return address.length > 12 ? `${address.slice(0, 4)}…${address.slice(-4)}` : address;
+}
+
 /** The 402 page a browser sees without Penny. Every value is escaped; amounts are base-unit strings. */
 export function pennyPaywall(pwaOrigin: string): PaywallProvider {
   return {
     generateHtml(required: PaymentRequired): string {
       const resource = required.resource.url;
       const accepted = required.accepts[0];
-      const price =
+      const amount =
         accepted !== undefined && /^[0-9]+$/.test(accepted.amount)
-          ? `${formatUsdc(accepted.amount)} test USDC`
-          : 'a payment';
+          ? formatUsdc(accepted.amount)
+          : undefined;
+      const price = amount === undefined ? 'a payment' : `${amount} test USDC`;
       const pay = escapeHtml(payLink(pwaOrigin, resource));
+      const shop = storefront(resource);
+      const noun = shop.noun !== '' ? shop.noun : (required.resource.description ?? 'This page');
+      let home = '';
+      try {
+        home = new URL('/', resource).toString();
+      } catch {
+        home = '';
+      }
+      const payTo =
+        accepted !== undefined && accepted.payTo !== ''
+          ? `<dt>Pays to</dt><dd class="num" title="${escapeHtml(accepted.payTo)}">${escapeHtml(shortAddress(accepted.payTo))}</dd>`
+          : '';
       return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Payment required · Penny demo</title>
-<style>body{font:17px/1.5 system-ui,sans-serif;max-width:36rem;margin:3rem auto;padding:0 1rem;color:#1a1a1a}a.pay{display:inline-block;margin-top:.5rem;padding:.6rem 1rem;background:#1a1a1a;color:#fff;border-radius:.5rem;text-decoration:none}.note{color:#666;font-size:.9rem}</style>
-</head><body>
-<h1>Payment required</h1>
-<p>${escapeHtml(required.resource.description ?? 'This page')} costs <strong>${escapeHtml(price)}</strong> on Stellar testnet (HTTP 402, x402).</p>
+<title>Payment required · ${escapeHtml(shop.name)}</title>
+<style>${BASE_CSS}${PAYWALL_CSS}</style>
+</head><body class="${shop.className}">
+<header><div class="wrap top"><span class="wordmark">${escapeHtml(shop.name)}</span><span>Stellar testnet demo</span></div>
+<div class="wrap"><div class="bar in"></div></div></header>
+<main class="wrap">
+<div>
+<h1><span class="code" aria-hidden="true"><span>4</span><span>0</span><span>2</span></span>Payment required</h1>
+<p class="say in" style="--d:200ms">${escapeHtml(noun)} costs <strong>${escapeHtml(price)}</strong> on Stellar testnet (HTTP 402, x402).</p>
+</div>
+<section class="ticket" aria-label="Price">
+<dl>
+<dt>Price</dt><dd class="amount num">${escapeHtml(amount ?? '—')}</dd>
+<dt>Currency</dt><dd>test USDC</dd>
+<dt>Network</dt><dd>Stellar testnet</dd>
+${payTo}
+</dl>
 <p>With the Penny extension installed, this page pays and reloads by itself. Or pay from the web app:</p>
-<p><a class="pay" href="${pay}">Pay with Penny</a></p>
+<a class="btn" href="${pay}">Pay with Penny <span class="arrow" aria-hidden="true">→</span></a>
 <p class="note">Testnet only. Test USDC has no value.</p>
+</section>
+</main>
+<footer class="wrap"><p class="note">${home === '' ? '' : `<a class="link" href="${escapeHtml(home)}">All demo shops</a>`}</p></footer>
 </body></html>`;
     },
   };
