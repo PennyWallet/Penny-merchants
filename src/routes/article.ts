@@ -1,7 +1,6 @@
 /**
  * GET /article/:slug : x402, 0.05 USDC, paid to the article merchant's own address.
- * - The price names our configured USDC contract ID explicitly (assets match by contract ID, D9), never
- *   the library's default asset.
+ * - The paywall (`paywall.ts`) prices it by our configured USDC contract ID (D9).
  * - Unknown slugs get a 404 BEFORE any payment is asked for; slugs are looked up in a map built at
  *   startup, so a request can never name a file path.
  * - Article text is rendered through Hono's `html` helper, which escapes every value.
@@ -12,12 +11,11 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { FacilitatorClient } from '@x402/core/server';
-import { paymentMiddleware, x402ResourceServer } from '@x402/hono';
-import { ExactStellarScheme } from '@x402/stellar/exact/server';
 import { Keypair } from '@stellar/stellar-sdk';
 import { Hono } from 'hono';
 import { html } from 'hono/html';
 import type { ServerEnv } from '../env.js';
+import { paywall } from './paywall.js';
 
 /** 0.05 USDC in base units (7 decimals). */
 export const ARTICLE_PRICE = '500000';
@@ -87,12 +85,7 @@ export function articleRoutes(
   facilitator: FacilitatorClient,
   articles: Map<string, Article> = loadArticles(),
 ): Hono {
-  const { config } = env;
   const payTo = Keypair.fromSecret(env.merchantSecrets.article).publicKey();
-  const resourceServer = new x402ResourceServer(facilitator).register(
-    config.network,
-    new ExactStellarScheme(),
-  );
   const app = new Hono();
   // Checked before the paywall: nobody is asked to pay for a page that does not exist.
   app.use('/article/:slug', async (c, next) => {
@@ -100,23 +93,13 @@ export function articleRoutes(
     await next();
   });
   app.use(
-    paymentMiddleware(
-      {
-        'GET /article/:slug': {
-          accepts: [
-            {
-              scheme: 'exact',
-              price: { asset: config.usdcSac, amount: ARTICLE_PRICE },
-              network: config.network,
-              payTo,
-            },
-          ],
-          description: 'Penny demo article',
-          mimeType: 'text/html',
-        },
-      },
-      resourceServer,
-    ),
+    paywall(env, facilitator, {
+      pattern: 'GET /article/:slug',
+      amount: ARTICLE_PRICE,
+      payTo,
+      description: 'Penny demo article',
+      mimeType: 'text/html',
+    }),
   );
   app.get('/article/:slug', (c) => {
     const article = articles.get(c.req.param('slug'));
