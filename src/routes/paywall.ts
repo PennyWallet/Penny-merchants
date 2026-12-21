@@ -11,6 +11,7 @@ import type { PaymentRequired } from '@x402/core/types';
 import { paymentMiddleware, x402ResourceServer } from '@x402/hono';
 import { ExactStellarScheme } from '@x402/stellar/exact/server';
 import type { MiddlewareHandler } from 'hono';
+import { cors } from 'hono/cors';
 import type { ServerEnv } from '../env.js';
 
 export interface PaidRoute {
@@ -97,4 +98,17 @@ export function paywall(
     undefined,
     pennyPaywall(config.pwaOrigin),
   );
+}
+
+/**
+ * Lets the PWA (and only the PWA's origin) pay paid routes with fetch: read the 402 and its x402 headers,
+ * resend with `PAYMENT-SIGNATURE`, and read the settlement receipt (PAY10, `/pay?url=`). GET only.
+ */
+export function paidCors(env: ServerEnv): MiddlewareHandler {
+  return cors({
+    origin: env.config.pwaOrigin,
+    allowMethods: ['GET'],
+    allowHeaders: ['PAYMENT-SIGNATURE'],
+    exposeHeaders: ['PAYMENT-REQUIRED', 'PAYMENT-RESPONSE', 'Content-Disposition'],
+  });
 }
