@@ -58,9 +58,13 @@ describe('merchants env', () => {
       NETWORK: 'stellar:pubnet',
       FAUCET_SECRET: 'not-a-seed',
       MERCHANT_AI_SECRET: Keypair.random().publicKey(),
-      RELAYER_API_KEY: '',
     });
-    expect(e.keys).toEqual(['FAUCET_SECRET', 'MERCHANT_AI_SECRET', 'NETWORK', 'RELAYER_API_KEY']);
+    expect(e.keys).toEqual(['FAUCET_SECRET', 'MERCHANT_AI_SECRET', 'NETWORK']);
+  });
+
+  it('boots without a relayer key (setup does not generate one; /relay stays off)', () => {
+    expect(parseServerEnv({ ...VALID, RELAYER_API_KEY: '' }).relayerApiKey).toBeUndefined();
+    expect(parseServerEnv(VALID).relayerApiKey).toBe('relayer-key-for-tests');
   });
 
   it('refuses a missing secret and never echoes secret values', () => {
