@@ -7,5 +7,5 @@
     // A Node server: the base config leaves Node types out for core's sake.
     "types": ["node"]
   },
-  "include": ["src"]
+  "include": ["src", "test"]
 }
