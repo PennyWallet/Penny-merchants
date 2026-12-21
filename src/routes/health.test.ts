@@ -9,7 +9,12 @@ import { describe, expect, it } from 'vitest';
 import { VALID } from '../../test/test-env.js';
 import { parseServerEnv } from '../env.js';
 import { createFacilitator } from '../facilitator.js';
-import { healthRoutes, MIN_FACILITATOR_STROOPS, type HealthProbe } from './health.js';
+import {
+  healthRoutes,
+  MIN_FACILITATOR_STROOPS,
+  MIN_RELAY_SPONSOR_STROOPS,
+  type HealthProbe,
+} from './health.js';
 
 const env = parseServerEnv(VALID);
 const pk = (secret: string) => Keypair.fromSecret(secret).publicKey();
@@ -20,7 +25,7 @@ const FILES = pk(env.merchantSecrets.files);
 function healthyProbe(): HealthProbe {
   return {
     rpcHealthy: () => Promise.resolve(true),
-    xlmBalance: () => Promise.resolve(MIN_FACILITATOR_STROOPS),
+    xlmBalance: () => Promise.resolve(MIN_RELAY_SPONSOR_STROOPS),
     usdcBalance: () => Promise.resolve(200_000_000n),
   };
 }
@@ -39,7 +44,7 @@ const statuses = (checks: Record<string, { status: string }>) =>
   Object.fromEntries(Object.entries(checks).map(([k, v]) => [k, v.status]));
 
 describe('GET /health', () => {
-  it('all ok: 200, relayer skipped with a reason (no /relay yet)', async () => {
+  it('all ok: 200, including the relay sponsor', async () => {
     const { status, body } = await health(healthyProbe());
     expect(status).toBe(200);
     expect(statuses(body.checks)).toEqual({
@@ -47,9 +52,9 @@ describe('GET /health', () => {
       facilitator: 'ok',
       faucet: 'ok',
       trustlines: 'ok',
-      relayer: 'skipped',
+      relayer: 'ok',
     });
-    expect(body.checks['relayer']?.reason).toBe('relay_route_not_built');
+    expect(body.checks['relayer']?.detail?.['address']).toBe(pk(env.relaySponsorSecret ?? ''));
   });
 
   const cases: Array<[string, (p: HealthProbe) => HealthProbe, string, string]> = [
@@ -116,7 +121,12 @@ describe('GET /health', () => {
     expect(body.checks['trustlines']?.detail).toEqual({ merchants: 'files' });
     const text = JSON.stringify(body);
     expect(body.checks['facilitator']?.detail?.['address']).toBe(FACILITATOR);
-    for (const secret of [env.facilitatorSecret, env.faucetSecret, env.merchantSecrets.files]) {
+    for (const secret of [
+      env.facilitatorSecret,
+      env.faucetSecret,
+      env.merchantSecrets.files,
+      env.relaySponsorSecret ?? '',
+    ]) {
       expect(text).not.toContain(secret);
     }
     expect(text).not.toContain('relayer-key-for-tests');
@@ -135,8 +145,24 @@ describe('GET /health', () => {
     expect(thrown.body.checks['rpc']?.status).toBe('ok');
   });
 
-  it('reports the missing relayer key without failing the whole check', async () => {
-    const noKey = parseServerEnv({ ...VALID, RELAYER_API_KEY: '' });
+  it('relay sponsor below 20 XLM fails the relayer check alone', async () => {
+    const sponsor = pk(env.relaySponsorSecret ?? '');
+    const p = healthyProbe();
+    const { status, body } = await health({
+      ...p,
+      xlmBalance: (a) =>
+        a === sponsor ? Promise.resolve(MIN_RELAY_SPONSOR_STROOPS - 1n) : p.xlmBalance(a),
+    });
+    expect(status).toBe(503);
+    expect(body.checks['relayer']).toMatchObject({
+      status: 'fail',
+      reason: 'relay_sponsor_low_xlm',
+    });
+    expect(body.checks['facilitator']?.status).toBe('ok');
+  });
+
+  it('skips the relayer check without a sponsor key, and stays healthy', async () => {
+    const noKey = parseServerEnv({ ...VALID, RELAY_SPONSOR_SECRET: '' });
     const app = healthRoutes(noKey, {
       probe: healthyProbe(),
       facilitator: createFacilitator(noKey).client,
@@ -146,6 +172,6 @@ describe('GET /health', () => {
       checks: Record<string, { reason?: string }>;
     };
     expect(body.ok).toBe(true);
-    expect(body.checks['relayer']?.reason).toBe('relayer_key_missing');
+    expect(body.checks['relayer']?.reason).toBe('relay_sponsor_missing');
   });
 });

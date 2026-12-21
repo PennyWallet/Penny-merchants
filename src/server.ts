@@ -15,6 +15,7 @@ import { faucetRoutes, rpcFaucetChain } from './routes/faucet.js';
 import { fileRoutes } from './routes/files.js';
 import { healthRoutes, rpcHealthProbe } from './routes/health.js';
 import { indexRoutes } from './routes/index.js';
+import { relayRoutes, rpcRelayChain } from './routes/relay.js';
 
 export function createApp(env: ServerEnv): Hono {
   const app = new Hono();
@@ -31,6 +32,15 @@ export function createApp(env: ServerEnv): Hono {
   app.route('/', articleRoutes(env, facilitator.client));
   app.route('/', fileRoutes(env, facilitator.client));
   app.route('/', faucetRoutes(env, { chain: rpcFaucetChain(env) }));
+  app.route(
+    '/',
+    relayRoutes(
+      env,
+      env.relaySponsorSecret === undefined
+        ? undefined
+        : { chain: rpcRelayChain(env, env.relaySponsorSecret) },
+    ),
+  );
   app.route(
     '/',
     healthRoutes(env, { probe: rpcHealthProbe(env), facilitator: facilitator.client }),

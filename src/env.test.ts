@@ -39,6 +39,16 @@ describe('merchants env', () => {
     expect(e.keys).toEqual(['FAUCET_SECRET', 'MERCHANT_AI_SECRET', 'NETWORK']);
   });
 
+  it('reads the relay sponsor key, and boots without it (/relay off)', () => {
+    expect(
+      parseServerEnv({ ...VALID, RELAY_SPONSOR_SECRET: '' }).relaySponsorSecret,
+    ).toBeUndefined();
+    expect(parseServerEnv(VALID).relaySponsorSecret).toBe(VALID['RELAY_SPONSOR_SECRET']);
+    expect(() => parseServerEnv({ ...VALID, RELAY_SPONSOR_SECRET: 'not-a-seed' })).toThrow(
+      /RELAY_SPONSOR_SECRET/,
+    );
+  });
+
   it('boots without a relayer key (setup does not generate one; /relay stays off)', () => {
     expect(parseServerEnv({ ...VALID, RELAYER_API_KEY: '' }).relayerApiKey).toBeUndefined();
     expect(parseServerEnv(VALID).relayerApiKey).toBe('relayer-key-for-tests');
