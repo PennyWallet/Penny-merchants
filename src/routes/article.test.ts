@@ -47,6 +47,19 @@ describe('GET /article/:slug', () => {
     });
   });
 
+  it('a browser without Penny gets our 402 page with a Pay with Penny link, not the library default', async () => {
+    const res = await app().request('http://localhost:8787/article/hello-paid-web', {
+      headers: { Accept: 'text/html', 'User-Agent': 'Mozilla/5.0' },
+    });
+    expect(res.status).toBe(402);
+    const page = await res.text();
+    expect(page).toContain('0.05 test USDC');
+    expect(page).toContain(
+      `href="${env.config.pwaOrigin}/pay?url=http%3A%2F%2Flocalhost%3A8787%2Farticle%2Fhello-paid-web"`,
+    );
+    expect(page).not.toContain('@x402/paywall');
+  });
+
   it('returns 404 without a paywall for an unknown or path-like slug', async () => {
     for (const path of ['/article/nope', '/article/..%2Fenv', '/article/hello-paid-web.md']) {
       const res = await app().request(path);
