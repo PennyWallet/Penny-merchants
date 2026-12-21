@@ -15,6 +15,7 @@ import { faucetRoutes, rpcFaucetChain } from './routes/faucet.js';
 import { fileRoutes } from './routes/files.js';
 import { healthRoutes, rpcHealthProbe } from './routes/health.js';
 import { indexRoutes } from './routes/index.js';
+import { paidCors } from './routes/paywall.js';
 import { relayRoutes, rpcRelayChain } from './routes/relay.js';
 
 export function createApp(env: ServerEnv): Hono {
@@ -29,6 +30,8 @@ export function createApp(env: ServerEnv): Hono {
   app.get('/ping', (c) => c.json({ ok: true, network: env.config.network }));
   // One in-process facilitator (D23) settles every x402 route.
   const facilitator = createFacilitator(env);
+  app.use('/article/*', paidCors(env));
+  app.use('/files/*', paidCors(env));
   app.route('/', articleRoutes(env, facilitator.client));
   app.route('/', fileRoutes(env, facilitator.client));
   app.route('/', faucetRoutes(env, { chain: rpcFaucetChain(env) }));
