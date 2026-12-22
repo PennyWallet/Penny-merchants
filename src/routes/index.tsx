@@ -15,6 +15,7 @@ import type { ServerEnv } from '../env.js';
 import { ARTICLE_PRICE, loadArticles } from './article.js';
 import { FILE_PRICE, loadFiles } from './files.js';
 import { formatUsdc, payLink } from './paywall.js';
+import { qrSvg } from './qr.js';
 import { BASE_CSS } from './theme.js';
 
 export interface DemoLink {
@@ -54,6 +55,17 @@ export function demoLinks(): DemoLink[] {
 }
 
 const INDEX_CSS = `
+.phone { padding-top: clamp(3rem, 8vw, 5.5rem); }
+.phone-head { display: grid; gap: 0.6rem; max-width: 38rem; margin-bottom: 1.75rem; }
+.phone-head h2 { font: 600 clamp(1.6rem, 3.4vw, 2.2rem)/1.1 var(--serif); letter-spacing: -0.02em; }
+.phone-head p { color: var(--ink-2); }
+.codes { list-style: none; margin: 0; padding: 0; display: grid; gap: 1.25rem;
+  grid-template-columns: repeat(auto-fill, minmax(8.5rem, 1fr)); max-width: 56rem; }
+.code { background: var(--paper-2); padding: 1rem; display: grid; gap: 0.35rem; }
+.qr { display: block; background: #e9f0eb; padding: 0.4rem; border-radius: 2px; }
+.qr svg { display: block; width: 100%; height: auto; }
+.code-title { font-weight: 600; font-size: 0.95rem; overflow-wrap: anywhere; margin-top: 0.5rem; }
+.code .price { color: var(--accent); font-size: 0.9rem; }
 .top { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; flex-wrap: wrap;
   padding-top: 1.1rem; padding-bottom: 1.1rem; font-size: 0.95rem; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -177,11 +189,17 @@ function Wire(props: { path: string; price: string }) {
 
 export function indexRoutes(env: ServerEnv, links: DemoLink[] = demoLinks()): Hono {
   const app = new Hono();
-  app.get('/', (c) => {
+  app.get('/', async (c) => {
     const origin = new URL(c.req.url).origin;
     const articles = links.filter((l) => l.path.startsWith('/article/'));
     const files = links.filter((l) => !l.path.startsWith('/article/'));
     const first = articles[0];
+    const codes = await Promise.all(
+      links.map(async (l) => {
+        const href = payLink(env.config.pwaOrigin, `${origin}${l.path}`);
+        return { link: l, href, svg: await qrSvg(href) };
+      }),
+    );
     return c.html(
       '<!doctype html>' +
         (
@@ -322,6 +340,27 @@ export function indexRoutes(env: ServerEnv, links: DemoLink[] = demoLinks()): Ho
                       </tbody>
                     </table>
                   </div>
+                </section>
+
+                <section id="phone" class="wrap phone" aria-labelledby="ph">
+                  <div class="phone-head reveal">
+                    <h2 id="ph">Pay from your phone</h2>
+                    <p>
+                      Scan a code with your phone's camera. It opens the payment in the Penny web
+                      app, where your passkey approves it.
+                    </p>
+                  </div>
+                  <ul class="codes">
+                    {codes.map(({ link, href, svg }) => (
+                      <li class="code reveal">
+                        <a href={href} class="qr" aria-label={`Pay for ${link.title} with Penny`}>
+                          {raw(svg)}
+                        </a>
+                        <p class="code-title">{link.title}</p>
+                        <p class="price num">{formatUsdc(link.amount)} USDC</p>
+                      </li>
+                    ))}
+                  </ul>
                 </section>
 
                 <section class="wrap desk" aria-label="Test funds and service status">
