@@ -1,6 +1,8 @@
 /**
  * POST /faucet {wallet}: sends 2 test USDC to a smart-account C-address, at most one claim per wallet
  * per 10 minutes (M5, W4, B13). Testnet only; claims live in memory (no backend database, D6).
+ * - A wallet that already holds 2 USDC or more is refused. This check reads the chain, so it still holds when
+ *   a serverless host (Vercel, D25) forgets the in-memory claims between instances.
  * - The claim is reserved BEFORE sending, so two concurrent requests for one wallet can't both pay;
  *   a failed send releases it.
  * - Sends run one at a time: they share the faucet account's sequence number.
@@ -16,6 +18,7 @@ import {
   Keypair,
   nativeToScVal,
   rpc,
+  scValToNative,
   StrKey,
   TransactionBuilder,
   xdr,
@@ -34,6 +37,8 @@ export interface FaucetChain {
   address: string;
   /** USDC the faucet holds, in base units. */
   balance(): Promise<bigint>;
+  /** USDC a wallet (C-address) holds, in base units. */
+  walletBalance(wallet: string): Promise<bigint>;
   /** Sends `amount` USDC to `to`; resolves to the transaction hash once it succeeded. */
   send(to: string, amount: bigint): Promise<string>;
 }
@@ -81,6 +86,28 @@ export function faucetRoutes(env: ServerEnv, deps: FaucetDeps): Hono {
       );
     }
     lastClaimAt.set(wallet, t); // reserved before sending; released on failure
+
+    let held: bigint;
+    try {
+      held = await deps.chain.walletBalance(wallet);
+    } catch {
+      lastClaimAt.delete(wallet);
+      return c.json(
+        { error: 'send_failed', message: 'The faucet could not check this wallet. Try again.' },
+        502,
+      );
+    }
+    if (held >= FAUCET_AMOUNT) {
+      lastClaimAt.delete(wallet);
+      return c.json(
+        {
+          error: 'has_funds',
+          message:
+            'This wallet still has test USDC. The faucet tops up wallets that hold less than 2 USDC.',
+        },
+        429,
+      );
+    }
 
     const run = queue.then(async () => {
       if ((await deps.chain.balance()) < FAUCET_AMOUNT) return { empty: true as const };
@@ -130,6 +157,24 @@ export function rpcFaucetChain(env: ServerEnv): FaucetChain {
       );
       const data = (await server.getLedgerEntries(key)).entries[0]?.val;
       return data?.type === 'trustline' ? data.trustLine.balance : 0n;
+    },
+    async walletBalance(wallet) {
+      // Read-only simulation of the USDC contract's balance(); nothing is signed or submitted.
+      const account = await server.getAccount(keypair.publicKey());
+      const tx = new TransactionBuilder(account, {
+        fee: '100',
+        networkPassphrase: TESTNET_PASSPHRASE,
+      })
+        .addOperation(contract.call('balance', new Address(wallet).toScVal()))
+        .setTimeout(30)
+        .build();
+      const sim = await server.simulateTransaction(tx);
+      if (!rpc.Api.isSimulationSuccess(sim) || sim.result === undefined) {
+        throw new Error('balance read failed');
+      }
+      const value: unknown = scValToNative(sim.result.retval);
+      if (typeof value !== 'bigint') throw new Error('unexpected balance value');
+      return value;
     },
     async send(to, amount) {
       const account = await server.getAccount(keypair.publicKey());
