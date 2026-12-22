@@ -17,6 +17,7 @@ import { healthRoutes, rpcHealthProbe } from './routes/health.js';
 import { indexRoutes } from './routes/index.js';
 import { paidCors } from './routes/paywall.js';
 import { relayRoutes, rpcRelayChain } from './routes/relay.js';
+import { rpcRoutes } from './routes/rpc.js';
 
 export function createApp(env: ServerEnv): Hono {
   const app = new Hono();
@@ -35,6 +36,7 @@ export function createApp(env: ServerEnv): Hono {
   app.route('/', articleRoutes(env, facilitator.client));
   app.route('/', fileRoutes(env, facilitator.client));
   app.route('/', faucetRoutes(env, { chain: rpcFaucetChain(env) }));
+  app.route('/', rpcRoutes(env));
   app.route(
     '/',
     relayRoutes(
