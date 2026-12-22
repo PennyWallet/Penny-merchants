@@ -101,7 +101,7 @@ const INDEX_CSS = `
   padding: clamp(4rem, 9vw, 8rem) 0; }
 .ledger a:focus-visible, .ledger .btn:focus-visible { outline-color: var(--ledger-accent); }
 .ledger .btn { background: var(--ledger-accent); color: var(--ledger); }
-.ledger .btn:hover { background: #c4ead3; }
+.ledger .btn:hover { background: #8be3bd; }
 .shop-head { display: grid; gap: 1.5rem 3rem; align-items: end; }
 @media (min-width: 900px) { .shop-head { grid-template-columns: auto 1fr; } }
 .shop-name { font: 750 clamp(2.8rem, 8.5vw, 7.5rem)/0.92 var(--sans); letter-spacing: -0.045em; }
@@ -189,7 +189,7 @@ export function indexRoutes(env: ServerEnv, links: DemoLink[] = demoLinks()): Ho
             <head>
               <meta charset="utf-8" />
               <meta name="viewport" content="width=device-width, initial-scale=1" />
-              <meta name="theme-color" content="#f4f2ed" />
+              <meta name="theme-color" content="#0e1311" />
               <title>Penny demo merchants</title>
               <style>{raw(BASE_CSS + INDEX_CSS)}</style>
             </head>

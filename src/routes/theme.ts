@@ -2,38 +2,40 @@
  * Shared look for the demo merchant pages (index, paid article, 402 page): system font stacks only (no
  * remote fonts or assets), CSS-only motion that switches off under `prefers-reduced-motion`, and no
  * script, because the PWA shows paid HTML in a sandboxed iframe with scripts off.
- * Art direction: a printed broadsheet. Serif display type, flat paper and ink, one green accent, a heavy
- * masthead bar in place of hairline rules. The file shop sets the same grid on a dark ledger-green field.
+ * Art direction: night ledger (D27), matching the wallet: green-black ground, light ink, one mint accent, a
+ * heavy masthead bar. The display face is Space Grotesk where the visitor has it, else the system sans; the
+ * shops bundle no font files (the wallet does).
  * Every string here is a constant we wrote; nothing from a request is ever put into these styles.
  *
- * Roadmap: R4.03, R4.05, R4.09 · Design: ARCHITECTURE.md §8.5
+ * Roadmap: R4.03, R4.05, R4.09, R5.16 · Design: ARCHITECTURE.md §8.5
  */
 
+/** The display face (named SERIF since the paper theme; kept so every page restyles from here). */
 export const SERIF =
-  '"Iowan Old Style", "Charter", "Bitstream Charter", "Sitka Text", Cambria, Georgia, serif';
+  '"Space Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 export const SANS =
   'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 
 /** Tokens, reset, focus and motion helpers used by every page. */
 export const BASE_CSS = `
 :root {
-  --paper: #f4f2ed;
-  --paper-2: #e9e6df;
-  --ink: #161513;
-  --ink-2: #4a4843;
-  --accent: #11603e;
-  --accent-ink: #ffffff;
-  --accent-hover: #0b4a2f;
-  --ledger: #14211b;
-  --ledger-2: #1d2e26;
-  --ledger-ink: #f1efe9;
-  --ledger-ink-2: #b9c4bd;
-  --ledger-accent: #a6dcbc;
+  --paper: #0e1311;
+  --paper-2: #161e1a;
+  --ink: #e9f0eb;
+  --ink-2: #b9c8c0;
+  --accent: #5fd3a3;
+  --accent-ink: #0b1210;
+  --accent-hover: #8be3bd;
+  --ledger: #161e1a;
+  --ledger-2: #1f2a25;
+  --ledger-ink: #e9f0eb;
+  --ledger-ink-2: #b9c8c0;
+  --ledger-accent: #5fd3a3;
   --serif: ${SERIF};
   --sans: ${SANS};
   --margin: clamp(1.25rem, 4.5vw, 3rem);
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
-  color-scheme: light;
+  color-scheme: dark;
 }
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -53,7 +55,7 @@ a:focus-visible, .btn:focus-visible {
   outline-offset: 3px;
   border-radius: 1px;
 }
-code, pre { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.9em; }
+code, pre { font-family: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.9em; }
 ::selection { background: var(--accent); color: var(--accent-ink); }
 .wrap { width: 100%; max-width: 76rem; margin: 0 auto; padding: 0 var(--margin); }
 .num { font-variant-numeric: tabular-nums lining-nums; }
