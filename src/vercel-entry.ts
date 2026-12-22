@@ -9,6 +9,7 @@
 import { getRequestListener } from '@hono/node-server';
 import { Hono } from 'hono';
 import { parseServerEnv } from './env.js';
+import { withForwardedProto } from './forwarded-proto.js';
 import { createApp } from './server.js';
 
 function build(): Hono {
@@ -23,4 +24,7 @@ function build(): Hono {
 }
 
 // A plain Node (req, res) listener: the launcher Vercel's Node runtime calls for a prebuilt function.
-export default getRequestListener(build().fetch);
+const app = build();
+
+// The URLs the shops print (pay links, QR codes, x402 resource) must say https, as the visitor used.
+export default getRequestListener((req: Request) => app.fetch(withForwardedProto(req)));
