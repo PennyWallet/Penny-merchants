@@ -71,8 +71,8 @@ h1 .code span:nth-child(3) { animation-delay: 180ms; }
 .note { color: var(--ink-2); font-size: 0.95rem; }
 .ticket .note { margin-top: 1.25rem; }
 footer { padding-bottom: 2rem; }
-.shop-files { --paper: #14211b; --paper-2: #1d2e26; --ink: #f1efe9; --ink-2: #b9c4bd; --accent: #a6dcbc;
-  --accent-ink: #14211b; --accent-hover: #c4ead3; color-scheme: dark; }
+.shop-files { --paper: #161e1a; --paper-2: #1f2a25; --ink: #e9f0eb; --ink-2: #b9c8c0; --accent: #5fd3a3;
+  --accent-ink: #0b1210; --accent-hover: #8be3bd; color-scheme: dark; }
 .shop-files .wordmark { font-family: var(--sans); font-weight: 750; letter-spacing: -0.04em; }
 .shop-files .bar { background: var(--accent); }
 `;
