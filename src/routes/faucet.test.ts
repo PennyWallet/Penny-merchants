@@ -14,13 +14,14 @@ const env = parseServerEnv(VALID);
 const WALLET = 'CD6V3XROGIJSNCVNI2HHZK5MCEM26PV2YUZLP7GVI5TXYJUGUGG46DOP';
 const OTHER = 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA';
 
-function setup(balance = 100n * FAUCET_AMOUNT, fail = false) {
+function setup(balance = 100n * FAUCET_AMOUNT, fail = false, walletHolds = 0n) {
   let t = 1_000_000;
   const sent: Array<{ to: string; amount: bigint }> = [];
   let held = balance;
   const chain: FaucetChain = {
     address: 'GFAUCET',
     balance: () => Promise.resolve(held),
+    walletBalance: () => Promise.resolve(walletHolds),
     send: async (to, amount) => {
       await new Promise((r) => setTimeout(r, 5));
       if (fail) throw new Error('rpc down');
@@ -102,6 +103,16 @@ describe('POST /faucet', () => {
       expect((await f.claim(wallet)).status, String(wallet)).toBe(400);
     }
     expect(f.sent).toHaveLength(0);
+  });
+
+  it('refuses a wallet that already holds 2 USDC (on-chain check, survives restarts); 1 unit less is fine', async () => {
+    const full = setup(100n * FAUCET_AMOUNT, false, FAUCET_AMOUNT);
+    const res = await full.claim(WALLET);
+    expect(res.status).toBe(429);
+    expect(await res.json()).toMatchObject({ error: 'has_funds' });
+    expect(full.sent).toEqual([]);
+    const almost = setup(100n * FAUCET_AMOUNT, false, FAUCET_AMOUNT - 1n);
+    expect((await almost.claim(WALLET)).status).toBe(200);
   });
 
   it('allows the PWA origin only (CORS)', async () => {
