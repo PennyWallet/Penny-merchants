@@ -4,7 +4,7 @@
  * (`<PWA>/pay?url=<resource>`, PAY10). Links are built from the request's own origin, so the page also
  * works when opened from a phone through a LAN address. Rendered with Hono JSX, which escapes every value.
  * The pragma above keeps Hono's JSX whatever tsconfig the loader picks (tsx started elsewhere used React's).
- * QR codes are not here yet: `qrcode` is not on the merchants allowlist (ROADMAP R4.09).
+ * Each pay link also has a QR code for a phone (qr.ts, T28).
  *
  * Roadmap: R4.09 · Req: PAY10 · Design: ARCHITECTURE.md §8.5
  */

@@ -61,7 +61,13 @@ export function rpcRoutes(env: ServerEnv, deps: RpcDeps = {}): Hono {
     cors({
       origin: origins,
       allowMethods: ['POST'],
-      allowHeaders: ['Content-Type', 'X-Client-Name', 'X-Client-Version', 'X-App-Name', 'X-App-Version'],
+      allowHeaders: [
+        'Content-Type',
+        'X-Client-Name',
+        'X-Client-Version',
+        'X-App-Name',
+        'X-App-Version',
+      ],
       maxAge: 600,
     }),
   );
