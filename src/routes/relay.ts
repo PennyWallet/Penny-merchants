@@ -193,8 +193,10 @@ export function rpcRelayChain(env: ServerEnv, sponsorSecret: string): RelayChain
         if (val.type !== 'scvContractInstance') return undefined;
         const exe = val.instance.executable;
         return exe.type === 'contractExecutableWasm' ? hex(exe.wasmHash) : undefined;
-      } catch {
-        return undefined;
+      } catch (e) {
+        // Only the SDK's not-found answer means "no such contract"; an RPC outage must not refuse a real wallet.
+        if (typeof e === 'object' && e !== null && 'code' in e && e.code === 404) return undefined;
+        throw new RelayError('RELAYER_UNAVAILABLE', "The testnet RPC didn't answer");
       }
     },
     async submit(func, auth) {
