@@ -1,6 +1,6 @@
 /**
- * Hono app on :8787: demo merchants, faucet, relayer proxy, health. Routes are added by their own tasks
- * (R4.03–R4.09); this is the skeleton that validates the env and refuses to boot with a bad one.
+ * Hono app on :8787: demo merchants, faucet, fee sponsor (/relay), RPC pass-through, health. Validates the env
+ * and refuses to boot with a bad one.
  *
  * Roadmap: R4.02, R4.03, R4.05, R4.06, R4.08, R4.09 · Design: ARCHITECTURE.md §8.5
  */
@@ -21,7 +21,7 @@ import { rpcRoutes } from './routes/rpc.js';
 
 export function createApp(env: ServerEnv): Hono {
   const app = new Hono();
-  // Only the hub origins may call the API from a browser (the PWA and the extension use fetch).
+  // Every response; each route sets its own CORS.
   app.use('*', async (c, next) => {
     await next();
     c.header('X-Content-Type-Options', 'nosniff');
