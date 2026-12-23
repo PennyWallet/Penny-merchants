@@ -44,6 +44,7 @@ function fakeChain(over: Partial<RelayChain> = {}) {
   const submit = vi.fn<RelayChain['submit']>(() => Promise.resolve({ hash: HASH }));
   const chain: RelayChain = {
     wasmHashOf: (id) => Promise.resolve(id === WALLET ? ACCOUNT_WASM : undefined),
+    sentSince: () => Promise.resolve(0),
     submit,
     ...over,
   };
@@ -167,6 +168,15 @@ describe('POST /relay', () => {
     expect(limited.headers.get('Retry-After')).toBe('60');
     t += RELAY_WINDOW_MS;
     expect((await post(app, body)).status).toBe(200);
+  });
+
+  it('counts what other server instances sent: refused at the limit, allowed one below, and survives a failed read', async () => {
+    const body = { func: deploy(ACCOUNT_WASM), auth: [] };
+    const status = async (sentSince: RelayChain['sentSince']) =>
+      (await post(relayRoutes(env, { chain: fakeChain({ sentSince }).chain }), body)).status;
+    expect(await status(() => Promise.resolve(RELAY_MAX_PER_WINDOW))).toBe(429);
+    expect(await status(() => Promise.resolve(RELAY_MAX_PER_WINDOW - 1))).toBe(200);
+    expect(await status(() => Promise.reject(new Error('horizon down')))).toBe(200);
   });
 
   it('submits one at a time (one sponsor account, one sequence number)', async () => {

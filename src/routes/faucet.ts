@@ -1,8 +1,9 @@
 /**
  * POST /faucet {wallet}: sends 2 test USDC to a smart-account C-address, at most one claim per wallet
- * per 10 minutes (M5, W4, B13). Testnet only; claims live in memory (no backend database, D6).
- * - A wallet that already holds 2 USDC or more is refused. This check reads the chain, so it still holds when
- *   a serverless host (Vercel, D25) forgets the in-memory claims between instances.
+ * per 10 minutes (M5, W4, B13). Testnet only; no backend database (D6).
+ * - The limit is checked twice: in memory (instant, this instance only) and against the faucet's own payments
+ *   on-chain, which every serverless instance (Vercel, D25) sees (D29). If that read fails, memory still limits.
+ * - A wallet that already holds 2 USDC or more is refused (on-chain too).
  * - The claim is reserved BEFORE sending, so two concurrent requests for one wallet can't both pay;
  *   a failed send releases it.
  * - Sends run one at a time: they share the faucet account's sequence number.
@@ -26,6 +27,7 @@ import {
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { TESTNET_PASSPHRASE } from '@penny/core';
+import { recentOperations } from '../account-activity.js';
 import type { ServerEnv } from '../env.js';
 
 /** 2 USDC in base units (7 decimals). */
@@ -39,6 +41,8 @@ export interface FaucetChain {
   balance(): Promise<bigint>;
   /** USDC a wallet (C-address) holds, in base units. */
   walletBalance(wallet: string): Promise<bigint>;
+  /** When the faucet last paid this wallet (ms), or undefined if not recently. */
+  lastPaidAt(wallet: string): Promise<number | undefined>;
   /** Sends `amount` USDC to `to`; resolves to the transaction hash once it succeeded. */
   send(to: string, amount: bigint): Promise<string>;
 }
@@ -72,8 +76,7 @@ export function faucetRoutes(env: ServerEnv, deps: FaucetDeps): Hono {
     }
 
     const t = now();
-    const last = lastClaimAt.get(wallet);
-    if (last !== undefined && t - last < CLAIM_INTERVAL_MS) {
+    const tooSoon = (last: number) => {
       const retryAfter = Math.ceil((last + CLAIM_INTERVAL_MS - t) / 1000);
       c.header('Retry-After', String(retryAfter));
       return c.json(
@@ -84,12 +87,21 @@ export function faucetRoutes(env: ServerEnv, deps: FaucetDeps): Hono {
         },
         429,
       );
-    }
+    };
+    const last = lastClaimAt.get(wallet);
+    if (last !== undefined && t - last < CLAIM_INTERVAL_MS) return tooSoon(last);
     lastClaimAt.set(wallet, t); // reserved before sending; released on failure
 
     let held: bigint;
+    let paidAt: number | undefined;
     try {
-      held = await deps.chain.walletBalance(wallet);
+      [held, paidAt] = await Promise.all([
+        deps.chain.walletBalance(wallet),
+        deps.chain.lastPaidAt(wallet).catch(() => {
+          console.warn('[faucet] on-chain history unreadable; limiting from memory only');
+          return undefined;
+        }),
+      ]);
     } catch {
       lastClaimAt.delete(wallet);
       return c.json(
@@ -107,6 +119,11 @@ export function faucetRoutes(env: ServerEnv, deps: FaucetDeps): Hono {
         },
         429,
       );
+    }
+
+    if (paidAt !== undefined && t - paidAt < CLAIM_INTERVAL_MS) {
+      lastClaimAt.set(wallet, paidAt); // another instance paid it
+      return tooSoon(paidAt);
     }
 
     const run = queue.then(async () => {
@@ -175,6 +192,11 @@ export function rpcFaucetChain(env: ServerEnv): FaucetChain {
       const value: unknown = scValToNative(sim.result.retval);
       if (typeof value !== 'bigint') throw new Error('unexpected balance value');
       return value;
+    },
+    async lastPaidAt(wallet) {
+      // 200 is Horizon's page limit and more than one account can send in 10 minutes (one per ledger).
+      const ops = await recentOperations(config.horizonUrl, keypair.publicKey(), 200);
+      return ops.find((op) => op.successful && op.paid.includes(wallet))?.at;
     },
     async send(to, amount) {
       const account = await server.getAccount(keypair.publicKey());
