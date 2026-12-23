@@ -7,6 +7,8 @@
  * - The claim is reserved BEFORE sending, so two concurrent requests for one wallet can't both pay;
  *   a failed send releases it.
  * - Sends run one at a time: they share the faucet account's sequence number.
+ * - A faucet running low first buys more test USDC with its own test XLM on the testnet DEX (D33), so it doesn't
+ *   run dry while it holds XLM. If that fails it still pays from what is left.
  * - An empty faucet answers 503 `faucet_empty` with the faucet's public address, so someone can refill it.
  * - Only the PWA origin may call it from a browser (CORS).
  *
@@ -17,12 +19,14 @@ import {
   Asset,
   Contract,
   Keypair,
+  Operation,
   nativeToScVal,
   rpc,
   scValToNative,
   StrKey,
   TransactionBuilder,
   xdr,
+  type Transaction,
 } from '@stellar/stellar-sdk';
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
@@ -33,6 +37,12 @@ import type { ServerEnv } from '../env.js';
 /** 2 USDC in base units (7 decimals). */
 export const FAUCET_AMOUNT = 20_000_000n;
 export const CLAIM_INTERVAL_MS = 10 * 60 * 1000;
+/** Below this the faucet refills before paying, so at least one claim is always left afterwards. */
+export const REFILL_BELOW = 2n * FAUCET_AMOUNT;
+/** One refill: 50 claims. */
+const REFILL_USDC = '100';
+/** Most test XLM one refill may spend (about 48 on 2026-12-23): a bad price fails instead of draining the account. */
+const REFILL_MAX_XLM = '500';
 
 export interface FaucetChain {
   /** The faucet's public address (safe to show). */
@@ -43,6 +53,8 @@ export interface FaucetChain {
   walletBalance(wallet: string): Promise<bigint>;
   /** When the faucet last paid this wallet (ms), or undefined if not recently. */
   lastPaidAt(wallet: string): Promise<number | undefined>;
+  /** Buys more test USDC with the faucet's own test XLM; rejects if it can't. */
+  refill(): Promise<void>;
   /** Sends `amount` USDC to `to`; resolves to the transaction hash once it succeeded. */
   send(to: string, amount: bigint): Promise<string>;
 }
@@ -127,7 +139,17 @@ export function faucetRoutes(env: ServerEnv, deps: FaucetDeps): Hono {
     }
 
     const run = queue.then(async () => {
-      if ((await deps.chain.balance()) < FAUCET_AMOUNT) return { empty: true as const };
+      let balance = await deps.chain.balance();
+      if (balance < REFILL_BELOW) {
+        try {
+          await deps.chain.refill();
+        } catch {
+          console.warn('[faucet] refill failed; paying from what is left');
+        }
+        // Read again even after a failure: another instance may have refilled it.
+        balance = await deps.chain.balance();
+      }
+      if (balance < FAUCET_AMOUNT) return { empty: true as const };
       return { empty: false as const, tx: await deps.chain.send(wallet, FAUCET_AMOUNT) };
     });
     queue = run.catch(() => undefined);
@@ -163,6 +185,14 @@ export function rpcFaucetChain(env: ServerEnv): FaucetChain {
   const keypair = Keypair.fromSecret(env.faucetSecret);
   const usdc = new Asset('USDC', config.usdcIssuer);
   const contract = new Contract(config.usdcSac);
+  const submit = async (tx: Transaction): Promise<string> => {
+    tx.sign(keypair);
+    const sent = await server.sendTransaction(tx);
+    if (sent.status === 'ERROR') throw new Error('faucet transaction rejected');
+    const final = await server.pollTransaction(sent.hash, { attempts: 30 });
+    if (final.status !== 'SUCCESS') throw new Error(`faucet transaction ${final.status}`);
+    return sent.hash;
+  };
   return {
     address: keypair.publicKey(),
     async balance() {
@@ -198,6 +228,26 @@ export function rpcFaucetChain(env: ServerEnv): FaucetChain {
       const ops = await recentOperations(config.horizonUrl, keypair.publicKey(), 200);
       return ops.find((op) => op.successful && op.paid.includes(wallet))?.at;
     },
+    async refill() {
+      const account = await server.getAccount(keypair.publicKey());
+      const tx = new TransactionBuilder(account, {
+        fee: '100000',
+        networkPassphrase: TESTNET_PASSPHRASE,
+      })
+        .addOperation(
+          Operation.pathPaymentStrictReceive({
+            sendAsset: Asset.native(),
+            sendMax: REFILL_MAX_XLM,
+            destination: keypair.publicKey(),
+            destAsset: usdc,
+            destAmount: REFILL_USDC,
+            path: [],
+          }),
+        )
+        .setTimeout(60)
+        .build();
+      await submit(tx);
+    },
     async send(to, amount) {
       const account = await server.getAccount(keypair.publicKey());
       const tx = new TransactionBuilder(account, {
@@ -214,13 +264,7 @@ export function rpcFaucetChain(env: ServerEnv): FaucetChain {
         )
         .setTimeout(60)
         .build();
-      const prepared = await server.prepareTransaction(tx);
-      prepared.sign(keypair);
-      const sent = await server.sendTransaction(prepared);
-      if (sent.status === 'ERROR') throw new Error('faucet send rejected');
-      const final = await server.pollTransaction(sent.hash, { attempts: 30 });
-      if (final.status !== 'SUCCESS') throw new Error(`faucet send ${final.status}`);
-      return sent.hash;
+      return submit(await server.prepareTransaction(tx));
     },
   };
 }

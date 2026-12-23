@@ -8,16 +8,29 @@
 import { describe, expect, it } from 'vitest';
 import { VALID } from '../../test/test-env.js';
 import { parseServerEnv } from '../env.js';
-import { CLAIM_INTERVAL_MS, FAUCET_AMOUNT, faucetRoutes, type FaucetChain } from './faucet.js';
+import {
+  CLAIM_INTERVAL_MS,
+  FAUCET_AMOUNT,
+  faucetRoutes,
+  REFILL_BELOW,
+  type FaucetChain,
+} from './faucet.js';
 
 const env = parseServerEnv(VALID);
 const WALLET = 'CD6V3XROGIJSNCVNI2HHZK5MCEM26PV2YUZLP7GVI5TXYJUGUGG46DOP';
 const OTHER = 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA';
 
-function setup(balance = 100n * FAUCET_AMOUNT, fail = false, walletHolds = 0n, paidAgo?: number) {
+function setup(
+  balance = 100n * FAUCET_AMOUNT,
+  fail = false,
+  walletHolds = 0n,
+  paidAgo?: number,
+  refillAdds = 0n,
+) {
   let t = 1_000_000;
   const sent: Array<{ to: string; amount: bigint }> = [];
   let held = balance;
+  let refills = 0;
   const chain: FaucetChain = {
     address: 'GFAUCET',
     balance: () => Promise.resolve(held),
@@ -27,6 +40,12 @@ function setup(balance = 100n * FAUCET_AMOUNT, fail = false, walletHolds = 0n, p
       paidAgo === -1
         ? Promise.reject(new Error('horizon down'))
         : Promise.resolve(paidAgo === undefined ? undefined : 1_000_000 - paidAgo),
+    refill: () => {
+      refills++;
+      if (refillAdds === 0n) return Promise.reject(new Error('no offers'));
+      held += refillAdds;
+      return Promise.resolve();
+    },
     send: async (to, amount) => {
       await new Promise((r) => setTimeout(r, 5));
       if (fail) throw new Error('rpc down');
@@ -42,7 +61,7 @@ function setup(balance = 100n * FAUCET_AMOUNT, fail = false, walletHolds = 0n, p
       headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify({ wallet }),
     });
-  return { claim, sent, advance: (ms: number) => (t += ms) };
+  return { claim, sent, refills: () => refills, advance: (ms: number) => (t += ms) };
 }
 
 describe('POST /faucet', () => {
@@ -105,6 +124,31 @@ describe('POST /faucet', () => {
     expect(await res.json()).toMatchObject({ error: 'faucet_empty', faucet: 'GFAUCET' });
     expect((await f.claim(WALLET)).status).toBe(503); // not 429: the claim was released
     expect(f.sent).toHaveLength(0);
+  });
+
+  it('refills itself when low, so the sixth visitor of a 5-claim faucet is paid too', async () => {
+    const f = setup(5n * FAUCET_AMOUNT, false, 0n, undefined, 50n * FAUCET_AMOUNT);
+    for (let i = 0; i < 6; i++) {
+      expect((await f.claim(i % 2 === 0 ? WALLET : OTHER)).status, `claim ${i + 1}`).toBe(200);
+      f.advance(CLAIM_INTERVAL_MS);
+    }
+    expect(f.sent).toHaveLength(6);
+    expect(f.refills()).toBe(1);
+  });
+
+  it('refills just below the threshold, not at it', async () => {
+    const at = setup(REFILL_BELOW, false, 0n, undefined, FAUCET_AMOUNT);
+    expect((await at.claim(WALLET)).status).toBe(200);
+    expect(at.refills()).toBe(0);
+    const below = setup(REFILL_BELOW - 1n, false, 0n, undefined, FAUCET_AMOUNT);
+    expect((await below.claim(WALLET)).status).toBe(200);
+    expect(below.refills()).toBe(1);
+  });
+
+  it('a failed refill still pays from what is left', async () => {
+    const f = setup(FAUCET_AMOUNT);
+    expect((await f.claim(WALLET)).status).toBe(200);
+    expect(f.refills()).toBe(1);
   });
 
   it('a failed send frees the claim so the wallet can retry', async () => {
