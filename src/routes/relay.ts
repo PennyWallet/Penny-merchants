@@ -9,7 +9,8 @@
  * Abuse limits (it pays for whatever it relays):
  * - only two host functions: deploy the configured account WASM, or call a contract running that WASM;
  * - the `{xdr}` mode (fee-bumping arbitrary signed transactions) is refused;
- * - a fee ceiling per transaction, one submission at a time, and a global rate limit;
+ * - a fee ceiling per transaction, one submission at a time, and a global rate limit, counted in memory and
+ *   from the sponsor's on-chain history, which every serverless instance shares (D29);
  * - CORS: the PWA origin only.
  *
  * Roadmap: R4.07 · Req: W1 · Design: ARCHITECTURE.md §8.5, Decision.md D24
@@ -19,6 +20,7 @@ import { Address, Keypair, Operation, rpc, TransactionBuilder, xdr } from '@stel
 import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { z } from 'zod';
+import { recentOperations } from '../account-activity.js';
 import type { ServerEnv } from '../env.js';
 
 /** 2 XLM. Measured on testnet: deploy 0.087 XLM, add a device rule 0.306 XLM (spike notes, R4.07). */
@@ -51,6 +53,8 @@ export class RelayError extends Error {
 export interface RelayChain {
   /** WASM hash (hex) a deployed contract runs, or undefined if it isn't a WASM contract or doesn't exist. */
   wasmHashOf(contractId: string): Promise<string | undefined>;
+  /** How many transactions the sponsor paid for since `since` (ms), whichever server instance sent them. */
+  sentSince(since: number): Promise<number>;
   /** Sponsors and submits one invokeHostFunction; resolves once it is final. Throws RelayError. */
   submit(func: xdr.HostFunction, auth: xdr.SorobanAuthorizationEntry[]): Promise<{ hash: string }>;
 }
@@ -151,9 +155,14 @@ export function relayRoutes(env: ServerEnv, deps: RelayDeps | undefined): Hono {
       const auth = parsed.data.auth.map((a) => decode(a, 'auth') as xdr.SorobanAuthorizationEntry);
       await checkHostFunction(func, env.config.accountWasmHash, deps.chain);
 
+      // If the history can't be read, the in-memory count still limits this instance.
+      const onChain = await deps.chain.sentSince(now() - RELAY_WINDOW_MS).catch(() => {
+        console.warn('[relay] on-chain history unreadable; limiting from memory only');
+        return 0;
+      });
       const t = now();
       window = window.filter((at) => t - at < RELAY_WINDOW_MS);
-      if (window.length >= RELAY_MAX_PER_WINDOW) {
+      if (Math.max(window.length, onChain) >= RELAY_MAX_PER_WINDOW) {
         c.header('Retry-After', String(Math.ceil(RELAY_WINDOW_MS / 1000)));
         throw new RelayError(
           'POOL_CAPACITY',
@@ -198,6 +207,14 @@ export function rpcRelayChain(env: ServerEnv, sponsorSecret: string): RelayChain
         if (typeof e === 'object' && e !== null && 'code' in e && e.code === 404) return undefined;
         throw new RelayError('RELAYER_UNAVAILABLE', "The testnet RPC didn't answer");
       }
+    },
+    async sentSince(since) {
+      const ops = await recentOperations(
+        env.config.horizonUrl,
+        sponsor.publicKey(),
+        RELAY_MAX_PER_WINDOW,
+      );
+      return ops.filter((op) => op.at > since).length;
     },
     async submit(func, auth) {
       const account = await server.getAccount(sponsor.publicKey());

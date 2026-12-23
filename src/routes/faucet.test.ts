@@ -14,7 +14,7 @@ const env = parseServerEnv(VALID);
 const WALLET = 'CD6V3XROGIJSNCVNI2HHZK5MCEM26PV2YUZLP7GVI5TXYJUGUGG46DOP';
 const OTHER = 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA';
 
-function setup(balance = 100n * FAUCET_AMOUNT, fail = false, walletHolds = 0n) {
+function setup(balance = 100n * FAUCET_AMOUNT, fail = false, walletHolds = 0n, paidAgo?: number) {
   let t = 1_000_000;
   const sent: Array<{ to: string; amount: bigint }> = [];
   let held = balance;
@@ -22,6 +22,11 @@ function setup(balance = 100n * FAUCET_AMOUNT, fail = false, walletHolds = 0n) {
     address: 'GFAUCET',
     balance: () => Promise.resolve(held),
     walletBalance: () => Promise.resolve(walletHolds),
+    // What another server instance would see on-chain.
+    lastPaidAt: () =>
+      paidAgo === -1
+        ? Promise.reject(new Error('horizon down'))
+        : Promise.resolve(paidAgo === undefined ? undefined : 1_000_000 - paidAgo),
     send: async (to, amount) => {
       await new Promise((r) => setTimeout(r, 5));
       if (fail) throw new Error('rpc down');
@@ -60,6 +65,22 @@ describe('POST /faucet', () => {
     f.advance(1);
     expect((await f.claim(WALLET)).status).toBe(200);
     expect(f.sent).toHaveLength(2);
+  });
+
+  it('sees a claim another server instance paid: refused just before 10 min, allowed at exactly 10 min', async () => {
+    const early = setup(100n * FAUCET_AMOUNT, false, 0n, CLAIM_INTERVAL_MS - 1);
+    const res = await early.claim(WALLET);
+    expect(res.status).toBe(429);
+    expect(await res.json()).toMatchObject({ error: 'rate_limited', retryAfterSeconds: 1 });
+    expect(early.sent).toEqual([]);
+    const due = setup(100n * FAUCET_AMOUNT, false, 0n, CLAIM_INTERVAL_MS);
+    expect((await due.claim(WALLET)).status).toBe(200);
+  });
+
+  it('an unreadable history falls back to the in-memory limit', async () => {
+    const f = setup(100n * FAUCET_AMOUNT, false, 0n, -1);
+    expect((await f.claim(WALLET)).status).toBe(200);
+    expect((await f.claim(WALLET)).status).toBe(429);
   });
 
   it('the limit is per wallet', async () => {
