@@ -1,4 +1,4 @@
-import { Address, Keypair, xdr } from '@stellar/stellar-sdk';
+import { Address, Keypair, rpc, xdr } from '@stellar/stellar-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { VALID } from '../../test/test-env.js';
 import { parseServerEnv } from '../env.js';
@@ -7,6 +7,7 @@ import {
   RELAY_WINDOW_MS,
   RelayError,
   relayRoutes,
+  rpcRelayChain,
   type RelayChain,
 } from './relay.js';
 
@@ -200,5 +201,17 @@ describe('POST /relay', () => {
     expect((await pre('https://evil.example')).headers.get('Access-Control-Allow-Origin')).not.toBe(
       'https://evil.example',
     );
+  });
+});
+
+describe('rpcRelayChain.wasmHashOf', () => {
+  it('says "no such contract" only for a not-found answer, never for an RPC outage', async () => {
+    const read = vi.spyOn(rpc.Server.prototype, 'getContractData');
+    const chain = rpcRelayChain(env, Keypair.random().secret());
+    read.mockRejectedValueOnce({ code: 404, message: 'Contract data not found' });
+    expect(await chain.wasmHashOf(WALLET)).toBeUndefined();
+    read.mockRejectedValueOnce(new Error('fetch failed'));
+    await expect(chain.wasmHashOf(WALLET)).rejects.toMatchObject({ code: 'RELAYER_UNAVAILABLE' });
+    read.mockRestore();
   });
 });
