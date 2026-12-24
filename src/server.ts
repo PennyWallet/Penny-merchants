@@ -7,10 +7,13 @@
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { serve } from '@hono/node-server';
+import { Keypair } from '@stellar/stellar-sdk';
 import { Hono } from 'hono';
+import { recentOperations } from './account-activity.js';
 import { parseServerEnv, type ServerEnv } from './env.js';
 import { createFacilitator } from './facilitator.js';
 import { articleRoutes } from './routes/article.js';
+import { facilitatorRoutes, SETTLES_PER_WINDOW } from './routes/facilitator.js';
 import { faucetRoutes, rpcFaucetChain } from './routes/faucet.js';
 import { fileRoutes } from './routes/files.js';
 import { healthRoutes, rpcHealthProbe } from './routes/health.js';
@@ -31,6 +34,7 @@ export function createApp(env: ServerEnv): Hono {
   app.get('/ping', (c) => c.json({ ok: true, network: env.config.network }));
   // One in-process facilitator (D23) settles every x402 route.
   const facilitator = createFacilitator(env);
+  const probe = rpcHealthProbe(env);
   app.use('/article/*', paidCors(env));
   app.use('/files/*', paidCors(env));
   app.route('/', articleRoutes(env, facilitator.client));
@@ -46,9 +50,21 @@ export function createApp(env: ServerEnv): Hono {
         : { chain: rpcRelayChain(env, env.relaySponsorSecret) },
     ),
   );
+  app.route('/', healthRoutes(env, { probe, facilitator: facilitator.client }));
+  // The same facilitator over HTTP, for shops we don't run (D34).
+  const feeAccount = Keypair.fromSecret(env.facilitatorSecret).publicKey();
   app.route(
     '/',
-    healthRoutes(env, { probe: rpcHealthProbe(env), facilitator: facilitator.client }),
+    facilitatorRoutes(env, {
+      client: facilitator.client,
+      account: {
+        sentSince: async (since) =>
+          (await recentOperations(env.config.horizonUrl, feeAccount, SETTLES_PER_WINDOW)).filter(
+            (op) => op.at > since,
+          ).length,
+        xlmBalance: () => probe.xlmBalance(feeAccount),
+      },
+    }),
   );
   return app;
 }
