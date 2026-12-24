@@ -99,9 +99,15 @@ export function createFacilitator(env: ServerEnv): Facilitator {
   );
   tolerateSpendingLimitEvents(scheme, config.spendingLimitPolicy);
   const facilitator = new x402Facilitator().register(config.network, scheme);
+  // One settle at a time: they share the fee account's sequence number.
+  let queue: Promise<unknown> = Promise.resolve();
   const client: FacilitatorClient = {
     verify: (payload, requirements) => facilitator.verify(payload, requirements),
-    settle: (payload, requirements) => facilitator.settle(payload, requirements),
+    settle: (payload, requirements) => {
+      const run = queue.then(() => facilitator.settle(payload, requirements));
+      queue = run.catch(() => undefined);
+      return run;
+    },
     getSupported: () => Promise.resolve(supported(facilitator.getSupported())),
   };
   return { client, scheme };
