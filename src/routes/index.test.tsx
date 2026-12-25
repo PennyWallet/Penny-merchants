@@ -39,6 +39,13 @@ describe('GET /', () => {
     expect(formatUsdc('1')).toBe('0.0000001');
   });
 
+  it('has a tab icon', async () => {
+    const res = await indexRoutes(env).request('/favicon.ico');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('image/svg+xml');
+    expect(await res.text()).toMatch(/^<svg /);
+  });
+
   it('escapes link titles', async () => {
     const res = await indexRoutes(env, [
       { title: '<script>x</script>', path: '/article/a', amount: '1', note: '"q"' },

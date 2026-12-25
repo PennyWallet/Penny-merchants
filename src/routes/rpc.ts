@@ -4,6 +4,7 @@
  * reach Stellar's own RPC, so the live web app sends its reads here instead.
  * - Holds no keys and signs nothing: it forwards a single JSON-RPC call and returns the answer as is.
  * - Only the standard Soroban RPC methods the wallet uses; no batches; at most 256 KiB per request.
+ * - On the live site, a limit per visitor (D43).
  * - CORS: the PWA origin (and the extension's, when its ID is configured).
  *
  * Roadmap: R9.10 · Design: Decision.md D25
@@ -12,6 +13,7 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { z } from 'zod';
 import type { ServerEnv } from '../env.js';
+import { visitorLimit, type VisitorOf } from '../visitor-limit.js';
 
 export const RPC_METHODS = [
   'getHealth',
@@ -28,6 +30,9 @@ export const RPC_METHODS = [
   'sendTransaction',
 ] as const;
 export const MAX_RPC_BODY = 256 * 1024;
+export const RPC_WINDOW_MS = 60_000;
+/** Five a second for a whole minute. A payment takes a few dozen, and a burst of 80 is normal use (D25). */
+export const RPC_MAX_PER_VISITOR = 300;
 
 const Call = z.object({
   jsonrpc: z.literal('2.0'),
@@ -39,6 +44,8 @@ const Call = z.object({
 export interface RpcDeps {
   /** The upstream call; the real one is `fetch` to `RPC_URL`. */
   forward?: (body: string) => Promise<Response>;
+  visitorOf?: VisitorOf | undefined;
+  now?: () => number;
 }
 
 export function rpcRoutes(env: ServerEnv, deps: RpcDeps = {}): Hono {
@@ -78,7 +85,16 @@ export function rpcRoutes(env: ServerEnv, deps: RpcDeps = {}): Hono {
     error: { code, message },
   });
 
+  const visitorAllowed = visitorLimit({
+    max: RPC_MAX_PER_VISITOR,
+    windowMs: RPC_WINDOW_MS,
+    now: deps.now,
+  });
   app.post('/rpc', async (c) => {
+    if (!visitorAllowed(deps.visitorOf?.(c.req.raw))) {
+      c.header('Retry-After', String(RPC_WINDOW_MS / 1000));
+      return c.json(fail(null, -32005, 'Too many requests; try again in a minute'), 429);
+    }
     const length = Number(c.req.header('content-length') ?? '0');
     if (length > MAX_RPC_BODY) return c.json(fail(null, -32600, 'Request too large'), 413);
     const text = await c.req.text();

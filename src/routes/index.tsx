@@ -31,6 +31,10 @@ export interface DemoLink {
   bytes?: number | undefined;
 }
 
+/** The web app's icon (`apps/web/public/penny-mark.svg`). */
+const PENNY_MARK =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><circle cx="16" cy="16" r="15" fill="#5fd3a3"/><circle cx="16" cy="16" r="12.25" fill="none" stroke="#0b1210" stroke-opacity=".4" stroke-width=".75"/><path d="M13 23V9.5h3.75a4 4 0 0 1 0 8H13" fill="none" stroke="#0b1210" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
 /** `mpp`: whether `/ai/answer` is on (it needs MPP_SECRET_KEY). */
 export function demoLinks(mpp = true): DemoLink[] {
   const links: DemoLink[] = [];
@@ -203,6 +207,13 @@ export function indexRoutes(
   links: DemoLink[] = demoLinks(env.mppSecretKey !== undefined),
 ): Hono {
   const app = new Hono();
+  // Browsers ask for this on every page, the paid ones included, so it needs no <link> anywhere.
+  app.get('/favicon.ico', (c) =>
+    c.body(PENNY_MARK, 200, {
+      'Content-Type': 'image/svg+xml',
+      'Cache-Control': 'public, max-age=86400',
+    }),
+  );
   app.get('/', async (c) => {
     const origin = new URL(c.req.url).origin;
     const articles = links.filter((l) => l.path.startsWith('/article/'));

@@ -23,6 +23,7 @@ To charge for your own page, follow the [seller guide](https://github.com/PennyW
 ## Good to know
 
 - `/relay` pays fees but never authorizes anything. It accepts only Penny wallets, and only requests signed by their own address ([Decision D24](https://github.com/PennyWallet/Penny/blob/main/Decision.md)).
+- On the live site, each visitor can make 10 `/relay` requests and 300 `/rpc` calls a minute, so one visitor can't use up everyone's share.
 - Dropped calls to Stellar's shared test servers are repeated, but a payment is never signed twice. If the result is unknown, it says so ([Decision D42](https://github.com/PennyWallet/Penny/blob/main/Decision.md)).
 - MPP works for smart-account wallets here because this server settles it with its own facilitator. Shops on Stellar's official MPP package still refuse them.
 - Keys live only on the server: in the hub's `.env` locally, and in Vercel's settings for the live site.
