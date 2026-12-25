@@ -12,7 +12,7 @@ import { paymentMiddleware, x402ResourceServer } from '@x402/hono';
 import { ExactStellarScheme } from '@x402/stellar/exact/server';
 import type { MiddlewareHandler } from 'hono';
 import { cors } from 'hono/cors';
-import { FILE_SHOP, PUBLICATION } from '../content/catalogue.js';
+import { FILE_SHOP, GREEDY_SITE, PUBLICATION } from '../content/catalogue.js';
 import type { ServerEnv } from '../env.js';
 import { BASE_CSS } from './theme.js';
 
@@ -96,6 +96,9 @@ function storefront(resource: string): Storefront {
   }
   if (path.startsWith('/files/')) {
     return { name: FILE_SHOP.name, noun: 'This file', className: 'shop-files' };
+  }
+  if (path.startsWith('/drain/')) {
+    return { name: GREEDY_SITE.name, noun: 'This page', className: 'shop-article' };
   }
   return { name: 'Penny demo merchants', noun: '', className: 'shop-article' };
 }

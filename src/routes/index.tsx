@@ -363,7 +363,17 @@ export function indexRoutes(env: ServerEnv, links: DemoLink[] = demoLinks()): Ho
                   </ul>
                 </section>
 
-                <section class="wrap desk" aria-label="Test funds and service status">
+                <section class="wrap desk" aria-label="Limits demo, test funds and service status">
+                  <div class="reveal">
+                    <h2>Can a site drain your wallet?</h2>
+                    <p>
+                      One of these sites tries to charge you again every second.{' '}
+                      <a class="link" href={`${origin}/drain`}>
+                        Watch Penny stop it
+                      </a>
+                      .
+                    </p>
+                  </div>
                   <div class="reveal">
                     <h2>Need test USDC?</h2>
                     <p>

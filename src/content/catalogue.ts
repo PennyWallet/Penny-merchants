@@ -1,7 +1,8 @@
 /**
  * The demo merchants' own identities and the one-line descriptions on the index page. The merchants
  * stand in for independent websites, so they carry their own names, not Penny's: "Small Change" (a small
- * online publication, the article merchant) and "Countinghouse" (a data-file shop, the files merchant).
+ * online publication, the article merchant), "Countinghouse" (a data-file shop, the files merchant) and "Nickel and
+ * Dime" (the greedy site of the limits demo, R4.11).
  *
  * Roadmap: R4.09 · Design: ARCHITECTURE.md §8.5
  */
@@ -20,6 +21,12 @@ export const PUBLICATION: Shop = {
 export const FILE_SHOP: Shop = {
   name: 'Countinghouse',
   tagline: 'Small data files, sold one download at a time.',
+};
+
+/** The greedy site of the limits demo (`/drain`). */
+export const GREEDY_SITE: Shop = {
+  name: 'Nickel and Dime',
+  tagline: 'Charges you again every second, to show Penny stopping it.',
 };
 
 /** Index-page descriptions, keyed by article slug or file id. Missing keys show no description. */

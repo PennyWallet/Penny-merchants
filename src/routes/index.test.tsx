@@ -22,6 +22,7 @@ describe('GET /', () => {
       const pay = payLink(env.config.pwaOrigin, `http://192.168.1.20:8787${l.path}`);
       expect(page).toContain(`href="${pay.replaceAll('&', '&amp;')}"`);
     }
+    expect(page).toContain('href="http://192.168.1.20:8787/drain"');
     expect(page).toContain('Testnet only');
   });
 
