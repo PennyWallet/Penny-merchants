@@ -40,6 +40,34 @@ const invoke = (contract: string) =>
     }),
   ).toXDR('base64');
 
+const authEntry = (credentials: xdr.SorobanCredentials) =>
+  new xdr.SorobanAuthorizationEntry({
+    credentials,
+    rootInvocation: new xdr.SorobanAuthorizedInvocation({
+      function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeContractFn(
+        new xdr.InvokeContractArgs({
+          contractAddress: new Address(WALLET).toScAddress(),
+          functionName: 'add_context_rule',
+          args: [],
+        }),
+      ),
+      subInvocations: [],
+    }),
+  }).toXDR('base64');
+/** What the kit sends: an entry the wallet itself signed. */
+const SIGNED = authEntry(
+  xdr.SorobanCredentials.sorobanCredentialsAddress(
+    new xdr.SorobanAddressCredentials({
+      address: new Address(WALLET).toScAddress(),
+      nonce: 1n,
+      signatureExpirationLedger: 1,
+      signature: xdr.ScVal.scvVoid(),
+    }),
+  ),
+);
+const AS_SPONSOR = authEntry(xdr.SorobanCredentials.sorobanCredentialsSourceAccount());
+const AUTH = [SIGNED];
+
 function fakeChain(over: Partial<RelayChain> = {}) {
   const submit = vi.fn<RelayChain['submit']>(() => Promise.resolve({ hash: HASH }));
   const chain: RelayChain = {
@@ -73,7 +101,7 @@ describe('POST /relay', () => {
   it('sponsors a deploy of the account WASM and answers in the shape the kit reads', async () => {
     const { chain, submit } = fakeChain();
     const { status, body } = await result(
-      await post(relayRoutes(env, { chain }), { func: deploy(ACCOUNT_WASM), auth: [] }),
+      await post(relayRoutes(env, { chain }), { func: deploy(ACCOUNT_WASM), auth: AUTH }),
     );
     expect(status).toBe(200);
     expect(body).toEqual({ success: true, data: { hash: HASH, status: 'confirmed' }, error: null });
@@ -83,7 +111,7 @@ describe('POST /relay', () => {
   it('sponsors a call into a contract running the account WASM', async () => {
     const { chain, submit } = fakeChain();
     const { status } = await result(
-      await post(relayRoutes(env, { chain }), { func: invoke(WALLET), auth: [] }),
+      await post(relayRoutes(env, { chain }), { func: invoke(WALLET), auth: AUTH }),
     );
     expect(status).toBe(200);
     expect(submit).toHaveBeenCalledTimes(1);
@@ -102,7 +130,7 @@ describe('POST /relay', () => {
   ])('refuses %s without submitting', async (_name, func) => {
     const { chain, submit } = fakeChain();
     const { status, body } = await result(
-      await post(relayRoutes(env, { chain }), { func: func(), auth: [] }),
+      await post(relayRoutes(env, { chain }), { func: func(), auth: AUTH }),
     );
     expect(status).toBe(400);
     expect(body).toMatchObject({ success: false, data: { code: 'UNSUPPORTED_FUNCTION' } });
@@ -111,9 +139,9 @@ describe('POST /relay', () => {
 
   it.each([
     ['a signed transaction ({xdr} mode)', { xdr: 'AAAA' }, 'INVALID_PARAMS'],
-    ['malformed func XDR', { func: 'not-xdr', auth: [] }, 'INVALID_XDR'],
+    ['malformed func XDR', { func: 'not-xdr', auth: AUTH }, 'INVALID_XDR'],
     ['malformed auth XDR', { func: 'FUNC', auth: ['not-xdr'] }, 'INVALID_XDR'],
-    ['extra fields', { func: 'FUNC', auth: [], fee: '1' }, 'INVALID_PARAMS'],
+    ['extra fields', { func: 'FUNC', auth: AUTH, fee: '1' }, 'INVALID_PARAMS'],
     ['non-JSON', 'hello', 'INVALID_PARAMS'],
     ['too many auth entries', { func: 'FUNC', auth: Array<string>(9).fill('A') }, 'INVALID_PARAMS'],
   ])('rejects %s', async (_name, raw, code) => {
@@ -128,9 +156,25 @@ describe('POST /relay', () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["the sponsor's own authority", [AS_SPONSOR]],
+    ["the sponsor's authority beside a signed entry", [SIGNED, AS_SPONSOR]],
+    ['no auth entries (the simulation would fill them in)', []],
+  ])('refuses %s without submitting', async (_name, auth) => {
+    const { chain, submit } = fakeChain();
+    for (const func of [invoke(WALLET), deploy(ACCOUNT_WASM)]) {
+      const { status, body } = await result(
+        await post(relayRoutes(env, { chain }), { func, auth }),
+      );
+      expect(status).toBe(400);
+      expect(body.data?.code).toBe('INVALID_PARAMS');
+    }
+    expect(submit).not.toHaveBeenCalled();
+  });
+
   it('is off without a sponsor key: 503 RELAYER_UNAVAILABLE', async () => {
     const { status, body } = await result(
-      await post(relayRoutes(env, undefined), { func: deploy(ACCOUNT_WASM), auth: [] }),
+      await post(relayRoutes(env, undefined), { func: deploy(ACCOUNT_WASM), auth: AUTH }),
     );
     expect(status).toBe(503);
     expect(body.data?.code).toBe('RELAYER_UNAVAILABLE');
@@ -141,7 +185,10 @@ describe('POST /relay', () => {
       submit: () => Promise.reject(new RelayError('SIMULATION_FAILED', 'Simulation failed')),
     });
     const a = await result(
-      await post(relayRoutes(env, { chain: sim.chain }), { func: deploy(ACCOUNT_WASM), auth: [] }),
+      await post(relayRoutes(env, { chain: sim.chain }), {
+        func: deploy(ACCOUNT_WASM),
+        auth: AUTH,
+      }),
     );
     expect(a.status).toBe(400);
     expect(a.body.data?.code).toBe('SIMULATION_FAILED');
@@ -149,7 +196,7 @@ describe('POST /relay', () => {
     const boom = fakeChain({ submit: () => Promise.reject(new Error('secret internals')) });
     const res = await post(relayRoutes(env, { chain: boom.chain }), {
       func: deploy(ACCOUNT_WASM),
-      auth: [],
+      auth: AUTH,
     });
     const text = await res.text();
     expect(res.status).toBe(503);
@@ -161,7 +208,7 @@ describe('POST /relay', () => {
     let t = 1_000_000;
     const { chain } = fakeChain();
     const app = relayRoutes(env, { chain, now: () => t });
-    const body = { func: deploy(ACCOUNT_WASM), auth: [] };
+    const body = { func: deploy(ACCOUNT_WASM), auth: AUTH };
     for (let i = 0; i < RELAY_MAX_PER_WINDOW; i++) expect((await post(app, body)).status).toBe(200);
     const limited = await post(app, body);
     expect(limited.status).toBe(429);
@@ -171,7 +218,7 @@ describe('POST /relay', () => {
   });
 
   it('counts what other server instances sent: refused at the limit, allowed one below, and survives a failed read', async () => {
-    const body = { func: deploy(ACCOUNT_WASM), auth: [] };
+    const body = { func: deploy(ACCOUNT_WASM), auth: AUTH };
     const status = async (sentSince: RelayChain['sentSince']) =>
       (await post(relayRoutes(env, { chain: fakeChain({ sentSince }).chain }), body)).status;
     expect(await status(() => Promise.resolve(RELAY_MAX_PER_WINDOW))).toBe(429);
@@ -192,7 +239,7 @@ describe('POST /relay', () => {
       },
     });
     const app = relayRoutes(env, { chain });
-    const body = { func: deploy(ACCOUNT_WASM), auth: [] };
+    const body = { func: deploy(ACCOUNT_WASM), auth: AUTH };
     const all = await Promise.all([post(app, body), post(app, body), post(app, body)]);
     expect(all.map((r) => r.status)).toEqual([200, 200, 200]);
     expect(maxActive).toBe(1);
