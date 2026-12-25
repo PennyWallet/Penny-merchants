@@ -27,6 +27,8 @@ const serverSchema = z.object({
   MERCHANT_ARTICLE_SECRET: secretSeed,
   MERCHANT_AI_SECRET: secretSeed,
   MERCHANT_FILES_SECRET: secretSeed,
+  /** Signs MPP price offers (D38). Setup writes it; empty means `/ai/answer` is off. Not a Stellar key. */
+  MPP_SECRET_KEY: z.preprocess((v) => (v === '' ? undefined : v), z.string().min(32).optional()),
 });
 
 export interface ServerEnv {
@@ -38,6 +40,7 @@ export interface ServerEnv {
   relaySponsorSecret?: string;
   faucetSecret: string;
   merchantSecrets: { article: string; ai: string; files: string };
+  mppSecretKey?: string;
 }
 
 export class EnvError extends Error {
@@ -79,5 +82,6 @@ export function parseServerEnv(env: Record<string, string | undefined>): ServerE
   };
   if (s.RELAYER_API_KEY !== undefined) out.relayerApiKey = s.RELAYER_API_KEY;
   if (s.RELAY_SPONSOR_SECRET !== undefined) out.relaySponsorSecret = s.RELAY_SPONSOR_SECRET;
+  if (s.MPP_SECRET_KEY !== undefined) out.mppSecretKey = s.MPP_SECRET_KEY;
   return out;
 }

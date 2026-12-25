@@ -12,7 +12,7 @@ import { paymentMiddleware, x402ResourceServer } from '@x402/hono';
 import { ExactStellarScheme } from '@x402/stellar/exact/server';
 import type { MiddlewareHandler } from 'hono';
 import { cors } from 'hono/cors';
-import { FILE_SHOP, GREEDY_SITE, PUBLICATION } from '../content/catalogue.js';
+import { ANSWER_SHOP, FILE_SHOP, GREEDY_SITE, PUBLICATION } from '../content/catalogue.js';
 import type { ServerEnv } from '../env.js';
 import { BASE_CSS } from './theme.js';
 
@@ -99,6 +99,9 @@ function storefront(resource: string): Storefront {
   if (path.startsWith('/files/')) {
     return { name: FILE_SHOP.name, noun: 'This file', className: 'shop-files' };
   }
+  if (path.startsWith('/ai/')) {
+    return { name: ANSWER_SHOP.name, noun: 'This answer', className: 'shop-article' };
+  }
   if (path.startsWith('/drain/')) {
     return {
       name: GREEDY_SITE.name,
@@ -115,37 +118,54 @@ function shortAddress(address: string): string {
   return address.length > 12 ? `${address.slice(0, 4)}…${address.slice(-4)}` : address;
 }
 
-/** The 402 page a browser sees without Penny. Every value is escaped; amounts are base-unit strings. */
+export interface PaywallPage {
+  resource: string;
+  protocol: 'x402' | 'MPP';
+  /** Base units, as a decimal string. */
+  amount?: string | undefined;
+  payTo?: string | undefined;
+  description?: string | undefined;
+}
+
 export function pennyPaywall(pwaOrigin: string): PaywallProvider {
   return {
-    generateHtml(required: PaymentRequired): string {
-      const resource = required.resource.url;
-      const accepted = required.accepts[0];
-      const amount =
-        accepted !== undefined && /^[0-9]+$/.test(accepted.amount)
-          ? formatUsdc(accepted.amount)
-          : undefined;
-      const price = amount === undefined ? 'a payment' : `${amount} test USDC`;
-      const pay = escapeHtml(payLink(pwaOrigin, resource));
-      const shop = storefront(resource);
-      const noun = shop.noun !== '' ? shop.noun : (required.resource.description ?? 'This page');
-      let home = '';
-      try {
-        home = new URL('/', resource).toString();
-      } catch {
-        home = '';
-      }
-      const payTo =
-        accepted !== undefined && accepted.payTo !== ''
-          ? `<dt>Pays to</dt><dd class="num" title="${escapeHtml(accepted.payTo)}">${escapeHtml(shortAddress(accepted.payTo))}</dd>`
-          : '';
-      const how =
-        shop.extensionOnly === true
-          ? `<p><strong>Leave this page open and don't click anything here.</strong> The Penny extension pays it in up to 30 seconds, or opens a window to ask you. Answer in that window.</p>
+    generateHtml: (required: PaymentRequired): string =>
+      paywallHtml(pwaOrigin, {
+        resource: required.resource.url,
+        protocol: 'x402',
+        amount: required.accepts[0]?.amount,
+        payTo: required.accepts[0]?.payTo,
+        description: required.resource.description,
+      }),
+  };
+}
+
+/** The 402 page a browser sees without Penny. Every value is escaped; amounts are base-unit strings. */
+export function paywallHtml(pwaOrigin: string, page: PaywallPage): string {
+  const { resource } = page;
+  const amount =
+    page.amount !== undefined && /^[0-9]+$/.test(page.amount) ? formatUsdc(page.amount) : undefined;
+  const price = amount === undefined ? 'a payment' : `${amount} test USDC`;
+  const pay = escapeHtml(payLink(pwaOrigin, resource));
+  const shop = storefront(resource);
+  const noun = shop.noun !== '' ? shop.noun : (page.description ?? 'This page');
+  let home = '';
+  try {
+    home = new URL('/', resource).toString();
+  } catch {
+    home = '';
+  }
+  const payTo =
+    page.payTo !== undefined && page.payTo !== ''
+      ? `<dt>Pays to</dt><dd class="num" title="${escapeHtml(page.payTo)}">${escapeHtml(shortAddress(page.payTo))}</dd>`
+      : '';
+  const how =
+    shop.extensionOnly === true
+      ? `<p><strong>Leave this page open and don't click anything here.</strong> The Penny extension pays it in up to 30 seconds, or opens a window to ask you. Answer in that window.</p>
 <p class="note">Nothing happening? Click the Penny icon in Chrome's toolbar: it says if a limit was reached. Without the extension, this demo doesn't run.</p>`
-          : `<p>With the Penny extension installed, this page pays and reloads by itself. Or pay from the web app:</p>
+      : `<p>With the Penny extension installed, this page pays and reloads by itself. Or pay from the web app:</p>
 <a class="btn" href="${pay}">Pay with Penny <span class="arrow" aria-hidden="true">→</span></a>`;
-      return `<!doctype html>
+  return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Payment required · ${escapeHtml(shop.name)}</title>
 <style>${BASE_CSS}${PAYWALL_CSS}</style>
@@ -155,7 +175,7 @@ export function pennyPaywall(pwaOrigin: string): PaywallProvider {
 <main class="wrap">
 <div>
 <h1><span class="code" aria-hidden="true"><span>4</span><span>0</span><span>2</span></span>Payment required</h1>
-<p class="say in" style="--d:200ms">${escapeHtml(noun)} costs <strong>${escapeHtml(price)}</strong> on Stellar testnet (HTTP 402, x402).</p>
+<p class="say in" style="--d:200ms">${escapeHtml(noun)} costs <strong>${escapeHtml(price)}</strong> on Stellar testnet (HTTP 402, ${page.protocol}).</p>
 </div>
 <section class="ticket" aria-label="Price">
 <dl>
@@ -170,8 +190,6 @@ ${how}
 </main>
 <footer class="wrap"><p class="note">${home === '' ? '' : `<a class="link" href="${escapeHtml(home)}">All demo shops</a>`}</p></footer>
 </body></html>`;
-    },
-  };
 }
 
 export function paywall(
@@ -206,14 +224,20 @@ export function paywall(
 }
 
 /**
- * Lets the PWA (and only the PWA's origin) pay paid routes with fetch: read the 402 and its x402 headers,
- * resend with `PAYMENT-SIGNATURE`, and read the settlement receipt (PAY10, `/pay?url=`). GET only.
+ * Lets the PWA (and only the PWA's origin) pay paid routes with fetch: read the 402 and its x402 or MPP
+ * headers, resend with `PAYMENT-SIGNATURE` or `Authorization`, and read the settlement receipt (PAY10, `/pay?url=`). GET only.
  */
 export function paidCors(env: ServerEnv): MiddlewareHandler {
   return cors({
     origin: env.config.pwaOrigin,
     allowMethods: ['GET'],
-    allowHeaders: ['PAYMENT-SIGNATURE'],
-    exposeHeaders: ['PAYMENT-REQUIRED', 'PAYMENT-RESPONSE', 'Content-Disposition'],
+    allowHeaders: ['PAYMENT-SIGNATURE', 'Authorization'],
+    exposeHeaders: [
+      'PAYMENT-REQUIRED',
+      'PAYMENT-RESPONSE',
+      'WWW-Authenticate',
+      'Payment-Receipt',
+      'Content-Disposition',
+    ],
   });
 }

@@ -8,30 +8,36 @@ const app = createApp(env);
 const PWA = env.config.pwaOrigin;
 
 describe('CORS on paid routes (PWA /pay?url=)', () => {
-  it.each(['/article/hello-paid-web', '/files/paid-web-sample.csv'])(
-    'preflight from the PWA may send PAYMENT-SIGNATURE on GET %s',
+  it.each(['/article/hello-paid-web', '/files/paid-web-sample.csv', '/ai/answer'])(
+    'preflight from the PWA may send either payment header on GET %s',
     async (path) => {
       const res = await app.request(path, {
         method: 'OPTIONS',
         headers: {
           Origin: PWA,
           'Access-Control-Request-Method': 'GET',
-          'Access-Control-Request-Headers': 'payment-signature',
+          'Access-Control-Request-Headers': 'authorization, payment-signature',
         },
       });
       expect(res.headers.get('Access-Control-Allow-Origin')).toBe(PWA);
-      expect(res.headers.get('Access-Control-Allow-Headers')?.toLowerCase()).toContain(
-        'payment-signature',
-      );
+      const allowed = res.headers.get('Access-Control-Allow-Headers')?.toLowerCase();
+      expect(allowed).toContain('payment-signature');
+      expect(allowed).toContain('authorization');
       expect(res.headers.get('Access-Control-Allow-Methods')).toBe('GET');
     },
   );
 
-  it('exposes the x402 headers to the PWA', async () => {
+  it('exposes the x402 and MPP headers to the PWA', async () => {
     const res = await app.request('/article/no-such-article', { headers: { Origin: PWA } });
     expect(res.headers.get('Access-Control-Allow-Origin')).toBe(PWA);
     const exposed = res.headers.get('Access-Control-Expose-Headers') ?? '';
-    for (const h of ['PAYMENT-REQUIRED', 'PAYMENT-RESPONSE', 'Content-Disposition'])
+    for (const h of [
+      'PAYMENT-REQUIRED',
+      'PAYMENT-RESPONSE',
+      'WWW-Authenticate',
+      'Payment-Receipt',
+      'Content-Disposition',
+    ])
       expect(exposed).toContain(h);
   });
 

@@ -49,6 +49,12 @@ describe('merchants env', () => {
     );
   });
 
+  it('boots without the MPP secret (route off), and refuses a short one', () => {
+    expect(parseServerEnv({ ...VALID, MPP_SECRET_KEY: '' }).mppSecretKey).toBeUndefined();
+    expect(parseServerEnv(VALID).mppSecretKey).toBe(VALID['MPP_SECRET_KEY']);
+    expect(() => parseServerEnv({ ...VALID, MPP_SECRET_KEY: 'short' })).toThrow(/MPP_SECRET_KEY/);
+  });
+
   it('boots without a relayer key (setup does not generate one; /relay stays off)', () => {
     expect(parseServerEnv({ ...VALID, RELAYER_API_KEY: '' }).relayerApiKey).toBeUndefined();
     expect(parseServerEnv(VALID).relayerApiKey).toBe('relayer-key-for-tests');
