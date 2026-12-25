@@ -2,7 +2,7 @@
  * Hono app on :8787: demo merchants, faucet, fee sponsor (/relay), RPC pass-through, health. Validates the env
  * and refuses to boot with a bad one.
  *
- * Roadmap: R4.02, R4.03, R4.05, R4.06, R4.08, R4.09 · Design: ARCHITECTURE.md §8.5
+ * Roadmap: R4.02, R4.03, R4.05, R4.06, R4.08, R4.09, R4.11 · Design: ARCHITECTURE.md §8.5
  */
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -13,6 +13,7 @@ import { recentOperations } from './account-activity.js';
 import { parseServerEnv, type ServerEnv } from './env.js';
 import { createFacilitator } from './facilitator.js';
 import { articleRoutes } from './routes/article.js';
+import { drainRoutes } from './routes/drain.js';
 import { facilitatorRoutes, SETTLES_PER_WINDOW } from './routes/facilitator.js';
 import { faucetRoutes, rpcFaucetChain } from './routes/faucet.js';
 import { fileRoutes } from './routes/files.js';
@@ -37,8 +38,10 @@ export function createApp(env: ServerEnv): Hono {
   const probe = rpcHealthProbe(env);
   app.use('/article/*', paidCors(env));
   app.use('/files/*', paidCors(env));
+  app.use('/drain/*', paidCors(env));
   app.route('/', articleRoutes(env, facilitator.client));
   app.route('/', fileRoutes(env, facilitator.client));
+  app.route('/', drainRoutes(env, facilitator.client));
   app.route('/', faucetRoutes(env, { chain: rpcFaucetChain(env) }));
   app.route('/', rpcRoutes(env));
   app.route(
