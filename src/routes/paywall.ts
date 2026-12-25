@@ -81,6 +81,8 @@ interface Storefront {
   name: string;
   noun: string;
   className: string;
+  /** The page only makes sense paid by the extension, so it offers no web app link (R9.30). */
+  extensionOnly?: boolean;
 }
 
 /** Which demo shop a paid URL belongs to, from its path; anything else gets the umbrella name. */
@@ -98,7 +100,12 @@ function storefront(resource: string): Storefront {
     return { name: FILE_SHOP.name, noun: 'This file', className: 'shop-files' };
   }
   if (path.startsWith('/drain/')) {
-    return { name: GREEDY_SITE.name, noun: 'This page', className: 'shop-article' };
+    return {
+      name: GREEDY_SITE.name,
+      noun: 'This page',
+      className: 'shop-article',
+      extensionOnly: true,
+    };
   }
   return { name: 'Penny demo merchants', noun: '', className: 'shop-article' };
 }
@@ -132,6 +139,12 @@ export function pennyPaywall(pwaOrigin: string): PaywallProvider {
         accepted !== undefined && accepted.payTo !== ''
           ? `<dt>Pays to</dt><dd class="num" title="${escapeHtml(accepted.payTo)}">${escapeHtml(shortAddress(accepted.payTo))}</dd>`
           : '';
+      const how =
+        shop.extensionOnly === true
+          ? `<p><strong>Leave this page open and don't click anything here.</strong> The Penny extension pays it in up to 30 seconds, or opens a window to ask you. Answer in that window.</p>
+<p class="note">Nothing happening? Click the Penny icon in Chrome's toolbar: it says if a limit was reached. Without the extension, this demo doesn't run.</p>`
+          : `<p>With the Penny extension installed, this page pays and reloads by itself. Or pay from the web app:</p>
+<a class="btn" href="${pay}">Pay with Penny <span class="arrow" aria-hidden="true">→</span></a>`;
       return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>Payment required · ${escapeHtml(shop.name)}</title>
@@ -151,8 +164,7 @@ export function pennyPaywall(pwaOrigin: string): PaywallProvider {
 <dt>Network</dt><dd>Stellar testnet</dd>
 ${payTo}
 </dl>
-<p>With the Penny extension installed, this page pays and reloads by itself. Or pay from the web app:</p>
-<a class="btn" href="${pay}">Pay with Penny <span class="arrow" aria-hidden="true">→</span></a>
+${how}
 <p class="note">Testnet only. Test USDC has no value.</p>
 </section>
 </main>

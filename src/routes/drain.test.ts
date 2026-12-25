@@ -45,6 +45,9 @@ describe('GET /drain', () => {
     expect(res.status).toBe(402);
     const text = await res.text();
     expect(text).toContain('0.09 test USDC');
+    // Paying in the web app leaves the loop, so this page must not offer it (R9.30).
+    expect(text).not.toContain('/pay?url=');
+    expect(text).toContain('click anything here');
     expect(text).not.toContain('http-equiv="refresh"');
   });
 
