@@ -1,8 +1,8 @@
 # penny-merchants
 
-This repo holds the demo merchants server (`@penny/merchants`, Hono): `/article` (x402), `/ai/answer` (MPP), `/files` (x402), `POST /faucet`, `POST /relay`, `/facilitator/*` (open to other testnet x402 shops, see the hub's `docs/accept-penny.md`), `GET /health` on :8787.
+This repo holds the demo merchants server (`@penny/merchants`, Hono): `/article` and `/files` (x402), `/drain` (a greedy test site), `POST /faucet`, `POST /relay`, `/facilitator/*` (open to other testnet x402 shops, see the hub's `docs/accept-penny.md`), `GET /health` on :8787.
 
-It is one of the component repos of **[Penny](https://github.com/PennyWallet/Penny)**, a wallet that pays HTTP 402 requests (x402 and MPP) on **Stellar testnet** in USDC. It's mounted as a git submodule at `apps/merchants/` in the hub, and it **is not meant to be built on its own**: it depends on sibling workspace packages, the hub's `pnpm-workspace.yaml`, its lockfile and its TypeScript and ESLint config.
+It is one of the component repos of **[Penny](https://github.com/PennyWallet/Penny)**, a wallet that pays HTTP 402 requests (x402) on **Stellar testnet** in USDC. It's mounted as a git submodule at `apps/merchants/` in the hub, and it **is not meant to be built on its own**: it depends on sibling workspace packages, the hub's `pnpm-workspace.yaml`, its lockfile and its TypeScript and ESLint config.
 
 ## Work on it
 
