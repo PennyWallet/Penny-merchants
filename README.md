@@ -1,24 +1,50 @@
 # penny-merchants
 
-This repo holds the demo merchants server (`@penny/merchants`, Hono): `/article` and `/files` (x402), `/ai/answer` (MPP), `/drain` (a greedy test site), `POST /faucet`, `POST /relay`, `/facilitator/*` (open to other testnet x402 shops, see the hub's `docs/accept-penny.md`), `GET /health` on :8787.
+The demo shops and helper services of [Penny](https://github.com/PennyWallet/Penny), a wallet that pays HTTP **402 Payment Required** requests (x402 and MPP) in USDC on **Stellar testnet**. One small server (Hono).
 
-It is one of the component repos of **[Penny](https://github.com/PennyWallet/Penny)**, a wallet that pays HTTP 402 requests (x402 and MPP) on **Stellar testnet** in USDC. It's mounted as a git submodule at `apps/merchants/` in the hub, and it **is not meant to be built on its own**: it depends on sibling workspace packages, the hub's `pnpm-workspace.yaml`, its lockfile and its TypeScript and ESLint config.
+**Live (testnet):** https://penny-shops.vercel.app · **Status:** https://penny-shops.vercel.app/health
 
-## Work on it
+| Route                 | What it is                                                         | Price                |
+| --------------------- | ------------------------------------------------------------------ | -------------------- |
+| `/article/:slug`      | An article, x402                                                   | 0.05 USDC            |
+| `/ai/answer`          | An answer, MPP. **Written in advance; no AI runs**                 | 0.02 USDC            |
+| `/files/:id`          | A file, x402                                                       | 0.25 USDC            |
+| `/drain`, `/drain/:n` | A greedy site, to show Penny stopping it                           | Free, then 0.09 each |
+| `POST /faucet`        | 2 test USDC for a Penny wallet; 30 claims an hour for everyone     | Free                 |
+| `POST /relay`         | Pays network fees for creating wallets and changing devices        | Free                 |
+| `/facilitator/*`      | Checks and settles x402 payments, also for **other testnet shops** | Free                 |
+| `POST /rpc`           | Passes the live web app's calls to Stellar                         | Free                 |
+| `GET /health`         | Says which service is down                                         | Free                 |
+
+These are demo shops with no real publisher behind them.
+
+**Want to charge for your own page?** Follow the [seller guide](https://github.com/PennyWallet/Penny/blob/main/docs/accept-penny.md). You don't need this repo.
+
+## Good to know
+
+- **`/relay` pays fees but never authorizes anything.** It accepts only Penny wallets, and only requests signed by their own address ([Decision D24](https://github.com/PennyWallet/Penny/blob/main/Decision.md)).
+- **Dropped calls to Stellar's shared test servers are repeated**, but a payment is never signed twice. If the result is unknown, it says so ([Decision D42](https://github.com/PennyWallet/Penny/blob/main/Decision.md)).
+- **MPP works for smart-account wallets here** because this server settles it with its own facilitator. Shops on Stellar's official MPP package still refuse them.
+- **Keys live only on the server**: in the hub's `.env` locally, and in Vercel's settings for the live site.
+
+## Working on it
+
+This repo is a git submodule of the hub, mounted at `apps/merchants/`. It can't be built on its own: it needs the hub's workspace, lockfile and settings.
 
 ```bash
 git clone --recurse-submodules https://github.com/PennyWallet/Penny.git
 cd Penny
 pnpm install
-pnpm --filter @penny/merchants dev
+pnpm run setup   # testnet accounts and .env, a minute or two
+pnpm demo        # shops on :8787, web app on :5173, and the extension build
 ```
 
-## Rules
+Tests: `pnpm --filter @penny/merchants test`. Only this server: `pnpm --filter @penny/merchants dev`.
 
-Docs, the task list (`ROADMAP.md`) and all agent and contributor rules live in the hub: read its `AGENTS.md`, `Constraints.md` and `ROADMAP.md` before changing anything here. Commit messages in this repo must name a roadmap task ID such as `R3.08` (enforced by `.githooks/commit-msg`). Then bump the submodule in the hub in a commit that updates `ROADMAP.md`.
+Before you open a pull request, run `pnpm typecheck && pnpm lint && pnpm test` in the hub. Commit messages here must name a [roadmap](https://github.com/PennyWallet/Penny/blob/main/ROADMAP.md) task ID, such as `R4.03`. The rules for people and AI agents are in the hub: [CONTRIBUTING](https://github.com/PennyWallet/Penny/blob/main/CONTRIBUTING.md), [AGENTS](https://github.com/PennyWallet/Penny/blob/main/AGENTS.md) and [Constraints](https://github.com/PennyWallet/Penny/blob/main/Constraints.md).
 
-Testnet only. Never commit secrets.
+**Testnet only, and unaudited.** Never commit secrets.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
+MIT, see [LICENSE](LICENSE).
