@@ -51,7 +51,7 @@ export function loadArticles(dir: string = ARTICLES_DIR): Map<string, Article> {
   return articles;
 }
 
-const ARTICLE_CSS = `
+export const ARTICLE_CSS = `
 .top { display: flex; justify-content: space-between; align-items: baseline; gap: 0.5rem 1.5rem; flex-wrap: wrap;
   padding-top: 1.25rem; padding-bottom: 0.9rem; }
 .wordmark { font: 700 clamp(1.5rem, 3.4vw, 2rem)/1 var(--serif); letter-spacing: -0.03em; }

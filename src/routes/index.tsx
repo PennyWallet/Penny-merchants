@@ -10,8 +10,9 @@
  */
 import { Hono } from 'hono';
 import { raw } from 'hono/html';
-import { BLURBS, FILE_SHOP, PUBLICATION } from '../content/catalogue.js';
+import { ANSWER_SHOP, BLURBS, FILE_SHOP, PUBLICATION } from '../content/catalogue.js';
 import type { ServerEnv } from '../env.js';
+import { ANSWER_PRICE } from './ai.js';
 import { ARTICLE_PRICE, loadArticles } from './article.js';
 import { FILE_PRICE, loadFiles } from './files.js';
 import { formatUsdc, payLink } from './paywall.js';
@@ -30,7 +31,8 @@ export interface DemoLink {
   bytes?: number | undefined;
 }
 
-export function demoLinks(): DemoLink[] {
+/** `mpp`: whether `/ai/answer` is on (it needs MPP_SECRET_KEY). */
+export function demoLinks(mpp = true): DemoLink[] {
   const links: DemoLink[] = [];
   for (const a of loadArticles().values()) {
     links.push({
@@ -49,6 +51,15 @@ export function demoLinks(): DemoLink[] {
       note: 'above the auto-pay limit: always asks',
       blurb: BLURBS[f.id],
       bytes: f.bytes.length,
+    });
+  }
+  if (mpp) {
+    links.push({
+      title: 'What is HTTP 402?',
+      path: '/ai/answer',
+      amount: ANSWER_PRICE,
+      note: 'auto-pays once you trust the site',
+      blurb: BLURBS['answer'],
     });
   }
   return links;
@@ -187,12 +198,16 @@ function Wire(props: { path: string; price: string }) {
   );
 }
 
-export function indexRoutes(env: ServerEnv, links: DemoLink[] = demoLinks()): Hono {
+export function indexRoutes(
+  env: ServerEnv,
+  links: DemoLink[] = demoLinks(env.mppSecretKey !== undefined),
+): Hono {
   const app = new Hono();
   app.get('/', async (c) => {
     const origin = new URL(c.req.url).origin;
     const articles = links.filter((l) => l.path.startsWith('/article/'));
-    const files = links.filter((l) => !l.path.startsWith('/article/'));
+    const files = links.filter((l) => l.path.startsWith('/files/'));
+    const answers = links.filter((l) => l.path.startsWith('/ai/'));
     const first = articles[0];
     const codes = await Promise.all(
       links.map(async (l) => {
@@ -224,9 +239,9 @@ export function indexRoutes(env: ServerEnv, links: DemoLink[] = demoLinks()): Ho
                       Shops that charge per request.
                     </h1>
                     <p class="lede in" style="--d:120ms">
-                      Two make-believe websites on <strong>Stellar testnet</strong>. Every page
-                      answers with HTTP 402 and a price in test USDC (x402), and Penny pays it
-                      within the limits your account enforces on-chain.
+                      Make-believe websites on <strong>Stellar testnet</strong>. Every page answers
+                      with HTTP 402 and a price in test USDC (x402 or MPP), and Penny pays it within
+                      the limits your account enforces on-chain.
                     </p>
                     <p class="how in" style="--d:200ms">
                       Open a link with the Penny extension installed, or use “Pay with Penny” to pay
@@ -341,6 +356,30 @@ export function indexRoutes(env: ServerEnv, links: DemoLink[] = demoLinks()): Ho
                     </table>
                   </div>
                 </section>
+
+                {answers.map((l) => (
+                  <section id="short-answer" class="wrap phone" aria-labelledby="sa">
+                    <div class="phone-head reveal">
+                      <h2 id="sa">{ANSWER_SHOP.name}</h2>
+                      <p>{ANSWER_SHOP.tagline} This one is paid with MPP instead of x402.</p>
+                    </div>
+                    <div class="story reveal">
+                      <h3>
+                        <a href={`${origin}${l.path}`}>{l.title}</a>
+                      </h3>
+                      {l.blurb !== undefined && <p class="blurb">{l.blurb}</p>}
+                      <div class="buy">
+                        <span class="price num">{formatUsdc(l.amount)} USDC</span>
+                        <a class="btn" href={payLink(env.config.pwaOrigin, `${origin}${l.path}`)}>
+                          Pay with Penny{' '}
+                          <span class="arrow" aria-hidden="true">
+                            →
+                          </span>
+                        </a>
+                      </div>
+                    </div>
+                  </section>
+                ))}
 
                 <section id="phone" class="wrap phone" aria-labelledby="ph">
                   <div class="phone-head reveal">

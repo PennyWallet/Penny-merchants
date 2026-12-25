@@ -30,4 +30,5 @@ export const VALID: Record<string, string> = {
   MERCHANT_ARTICLE_SECRET: secret(),
   MERCHANT_AI_SECRET: secret(),
   MERCHANT_FILES_SECRET: secret(),
+  MPP_SECRET_KEY: 'm'.repeat(40),
 };

@@ -1,4 +1,5 @@
 route,protocol,price_usdc,asks_first
 /article/hello-paid-web,x402,0.05,only until the site is trusted
+/ai/answer,mpp,0.02,only until the site is trusted
 /files/stellar-testnet-cheatsheet.txt,x402,0.25,always (above the 0.10 auto-pay limit)
 /files/paid-web-sample.csv,x402,0.25,always (above the 0.10 auto-pay limit)
