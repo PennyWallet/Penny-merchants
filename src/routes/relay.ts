@@ -8,6 +8,7 @@
  *
  * Abuse limits (it pays for whatever it relays):
  * - only two host functions: deploy the configured account WASM, or call a contract running that WASM;
+ * - every auth entry must be signed by its own address: the sponsor pays fees and must never authorize anything;
  * - the `{xdr}` mode (fee-bumping arbitrary signed transactions) is refused;
  * - a fee ceiling per transaction, one submission at a time, and a global rate limit, counted in memory and
  *   from the sponsor's on-chain history, which every serverless instance shares (D29);
@@ -100,6 +101,22 @@ export async function checkHostFunction(
   throw new RelayError('UNSUPPORTED_FUNCTION', 'Unsupported host function');
 }
 
+const SIGNED_CREDENTIALS: ReadonlySet<string> = new Set([
+  'sorobanCredentialsAddress',
+  'sorobanCredentialsAddressV2',
+  'sorobanCredentialsAddressWithDelegates',
+]);
+
+/**
+ * The sponsor is the transaction source, so a "source account" entry would spend the sponsor's own authority.
+ * An empty list is refused too: the SDK would fill it with whatever entries the simulation returns.
+ */
+export function checkAuth(auth: readonly xdr.SorobanAuthorizationEntry[]): void {
+  if (auth.length === 0 || !auth.every((a) => SIGNED_CREDENTIALS.has(a.credentials.type))) {
+    throw new RelayError('INVALID_PARAMS', 'Every auth entry must be signed by its own address');
+  }
+}
+
 function decode(b64: string, what: 'func' | 'auth') {
   try {
     return what === 'func'
@@ -153,6 +170,7 @@ export function relayRoutes(env: ServerEnv, deps: RelayDeps | undefined): Hono {
       }
       const func = decode(parsed.data.func, 'func') as xdr.HostFunction;
       const auth = parsed.data.auth.map((a) => decode(a, 'auth') as xdr.SorobanAuthorizationEntry);
+      checkAuth(auth);
       await checkHostFunction(func, env.config.accountWasmHash, deps.chain);
 
       // If the history can't be read, the in-memory count still limits this instance.
