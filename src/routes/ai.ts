@@ -144,10 +144,16 @@ export function aiRoutes(env: ServerEnv, facilitator: FacilitatorClient): Hono {
               maxTimeoutSeconds: SETTLE_TIMEOUT_SECONDS,
               extra: { areFeesSponsored: true },
             };
-            const settled = await facilitator.settle(
-              { x402Version: 2, accepted, payload: { transaction: payload.transaction } },
-              accepted,
-            );
+            const settled = await facilitator
+              .settle(
+                { x402Version: 2, accepted, payload: { transaction: payload.transaction } },
+                accepted,
+              )
+              .catch((e: unknown) => {
+                // It may have been sent before the failure: never answer that with a new price.
+                onUnconfirmed('');
+                throw e;
+              });
             if (!settled.success) {
               if (settled.transaction !== '') onUnconfirmed(settled.transaction);
               throw new Errors.VerificationFailedError({
@@ -179,7 +185,13 @@ export function aiRoutes(env: ServerEnv, facilitator: FacilitatorClient): Hono {
     const result = await chargeFor((tx) => (unconfirmed = tx))(c.req.raw);
     if (result.status === 402) {
       if (unconfirmed !== undefined)
-        return c.json({ error: 'payment_unconfirmed', transaction: unconfirmed }, 502);
+        return c.json(
+          {
+            error: 'payment_unconfirmed',
+            ...(unconfirmed === '' ? {} : { transaction: unconfirmed }),
+          },
+          502,
+        );
       if (!wantsPage) return result.challenge;
       const headers = new Headers(result.challenge.headers);
       headers.set('Content-Type', 'text/html; charset=UTF-8');
