@@ -5,14 +5,18 @@
  *
  * Roadmap: R4.06 · Req: M5, W4
  */
+import { Address, Keypair, StrKey, xdr } from '@stellar/stellar-sdk';
 import { describe, expect, it } from 'vitest';
 import { VALID } from '../../test/test-env.js';
 import { parseServerEnv } from '../env.js';
 import {
   CLAIM_INTERVAL_MS,
+  CLAIMS_PER_HOUR,
   FAUCET_AMOUNT,
   faucetRoutes,
+  HOUR_MS,
   REFILL_BELOW,
+  runsWasm,
   type FaucetChain,
 } from './faucet.js';
 
@@ -20,14 +24,19 @@ const env = parseServerEnv(VALID);
 const WALLET = 'CD6V3XROGIJSNCVNI2HHZK5MCEM26PV2YUZLP7GVI5TXYJUGUGG46DOP';
 const OTHER = 'CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA';
 
+const START = 10 * HOUR_MS;
+const wallets = (n: number) =>
+  Array.from({ length: n }, () => StrKey.encodeContract(Keypair.random().rawPublicKey()));
+
 function setup(
   balance = 100n * FAUCET_AMOUNT,
   fail = false,
   walletHolds = 0n,
   paidAgo?: number,
   refillAdds = 0n,
+  more: { deployed?: boolean; othersPaidAgo?: number[] } = {},
 ) {
-  let t = 1_000_000;
+  let t = START;
   const sent: Array<{ to: string; amount: bigint }> = [];
   let held = balance;
   let refills = 0;
@@ -36,10 +45,14 @@ function setup(
     balance: () => Promise.resolve(held),
     walletBalance: () => Promise.resolve(walletHolds),
     // What another server instance would see on-chain.
-    lastPaidAt: () =>
+    recentPayments: () =>
       paidAgo === -1
         ? Promise.reject(new Error('horizon down'))
-        : Promise.resolve(paidAgo === undefined ? undefined : 1_000_000 - paidAgo),
+        : Promise.resolve([
+            ...(paidAgo === undefined ? [] : [{ to: WALLET, at: START - paidAgo }]),
+            ...(more.othersPaidAgo ?? []).map((ago) => ({ to: OTHER, at: START - ago })),
+          ]),
+    isPennyWallet: () => Promise.resolve(more.deployed ?? true),
     refill: () => {
       refills++;
       if (refillAdds === 0n) return Promise.reject(new Error('no offers'));
@@ -180,11 +193,77 @@ describe('POST /faucet', () => {
     expect((await almost.claim(WALLET)).status).toBe(200);
   });
 
+  it('refuses an address with no Penny wallet behind it, and keeps no claim against it', async () => {
+    const f = setup(100n * FAUCET_AMOUNT, false, 0n, undefined, 0n, { deployed: false });
+    for (let i = 0; i < 2; i++) {
+      const res = await f.claim(WALLET);
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ error: 'unknown_wallet' });
+    }
+    expect(f.sent).toHaveLength(0);
+  });
+
+  it('pays 30 different wallets an hour even when more ask at once; again after exactly 60 min', async () => {
+    const f = setup();
+    const statuses = (await Promise.all(wallets(CLAIMS_PER_HOUR + 5).map((w) => f.claim(w)))).map(
+      (r) => r.status,
+    );
+    expect(statuses.filter((s) => s === 200)).toHaveLength(CLAIMS_PER_HOUR);
+    expect(statuses.filter((s) => s === 429)).toHaveLength(5);
+    f.advance(HOUR_MS - 1);
+    const early = await f.claim(WALLET);
+    expect(early.headers.get('Retry-After')).toBe('1');
+    expect(await early.json()).toMatchObject({ error: 'faucet_busy' });
+    f.advance(1);
+    expect((await f.claim(WALLET)).status).toBe(200); // the refusal didn't use up this wallet's claim
+  });
+
+  it('counts what other server instances paid in the last hour, and nothing older', async () => {
+    const paidAgo = (n: number, ago: number) =>
+      setup(100n * FAUCET_AMOUNT, false, 0n, undefined, 0n, {
+        othersPaidAgo: Array.from({ length: n }, () => ago),
+      });
+    expect((await paidAgo(CLAIMS_PER_HOUR, HOUR_MS - 1).claim(WALLET)).status).toBe(429);
+    expect((await paidAgo(CLAIMS_PER_HOUR - 1, HOUR_MS - 1).claim(WALLET)).status).toBe(200);
+    expect((await paidAgo(CLAIMS_PER_HOUR, HOUR_MS).claim(WALLET)).status).toBe(200);
+  });
+
+  it('a failed send does not count toward the hourly limit', async () => {
+    const f = setup(100n * FAUCET_AMOUNT, true);
+    for (const w of wallets(CLAIMS_PER_HOUR + 1)) expect((await f.claim(w)).status).toBe(502);
+  });
+
   it('allows the PWA origin only (CORS)', async () => {
     const f = setup();
     const ok = await f.claim(WALLET, { Origin: env.config.pwaOrigin });
     expect(ok.headers.get('Access-Control-Allow-Origin')).toBe(env.config.pwaOrigin);
     const other = await f.claim(OTHER, { Origin: 'https://evil.example' });
     expect(other.headers.get('Access-Control-Allow-Origin')).toBeNull();
+  });
+});
+
+describe('runsWasm', () => {
+  const HASH = env.config.accountWasmHash;
+  const contract = (executable: xdr.ContractExecutable) =>
+    xdr.LedgerEntryData.contractData(
+      new xdr.ContractDataEntry({
+        ext: xdr.ExtensionPoint.fromXdrObject({ v: 0 }),
+        contract: new Address(WALLET).toScAddress(),
+        key: xdr.ScVal.scvLedgerKeyContractInstance(),
+        durability: xdr.ContractDataDurability.persistent,
+        val: xdr.ScVal.scvContractInstance(
+          new xdr.ScContractInstance({ executable, storage: null }),
+        ),
+      }),
+    );
+
+  it('accepts the pinned account WASM only', () => {
+    expect(runsWasm(contract(xdr.ContractExecutable.contractExecutableWasm(HASH)), HASH)).toBe(
+      true,
+    );
+    const other = xdr.ContractExecutable.contractExecutableWasm('00'.repeat(32));
+    expect(runsWasm(contract(other), HASH)).toBe(false);
+    const token = xdr.ContractExecutable.contractExecutableStellarAsset();
+    expect(runsWasm(contract(token), HASH)).toBe(false);
   });
 });
