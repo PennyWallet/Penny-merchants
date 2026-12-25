@@ -23,6 +23,7 @@ import { indexRoutes } from './routes/index.js';
 import { paidCors } from './routes/paywall.js';
 import { relayRoutes, rpcRelayChain } from './routes/relay.js';
 import { rpcRoutes } from './routes/rpc.js';
+import { repeatDroppedReads } from './rpc-fetch.js';
 
 export function createApp(env: ServerEnv): Hono {
   const app = new Hono();
@@ -78,6 +79,7 @@ export function createApp(env: ServerEnv): Hono {
 /** Loads the hub's .env (never printed), validates it, and starts listening. */
 export function start(processEnv: NodeJS.ProcessEnv = process.env): ReturnType<typeof serve> {
   const env = parseServerEnv(processEnv);
+  repeatDroppedReads([env.config.rpcUrl, env.config.horizonUrl]);
   const app = createApp(env);
   return serve({ fetch: app.fetch, port: env.port }, (info) => {
     console.log(`Penny merchants on http://localhost:${info.port} (stellar:testnet)`);

@@ -34,6 +34,7 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { TESTNET_PASSPHRASE } from '@penny/core';
 import { recentOperations } from '../account-activity.js';
+import { describeError, RPC_TIMEOUT_MS, submitAndWait } from '../chain-calls.js';
 import type { ServerEnv } from '../env.js';
 
 /** 2 USDC in base units (7 decimals). */
@@ -130,7 +131,8 @@ export function faucetRoutes(env: ServerEnv, deps: FaucetDeps): Hono {
           return [];
         }),
       ]);
-    } catch {
+    } catch (err) {
+      console.error(`[faucet] failed: ${describeError(err)}`);
       lastClaimAt.delete(wallet);
       return c.json(
         { error: 'send_failed', message: 'The faucet could not check this wallet. Try again.' },
@@ -217,7 +219,8 @@ export function faucetRoutes(env: ServerEnv, deps: FaucetDeps): Hono {
         );
       }
       return c.json({ ok: true, amount: FAUCET_AMOUNT.toString(), tx: result.tx });
-    } catch {
+    } catch (err) {
+      console.error(`[faucet] failed: ${describeError(err)}`);
       lastClaimAt.delete(wallet);
       return c.json(
         { error: 'send_failed', message: 'The faucet could not send right now. Try again.' },
@@ -244,17 +247,15 @@ export function runsWasm(data: xdr.LedgerEntryData, wasmHash: string): boolean {
 /** The real faucet: the USDC contract's `transfer` from the faucet's G-address (a C-address can't receive a classic payment). */
 export function rpcFaucetChain(env: ServerEnv): FaucetChain {
   const { config } = env;
-  const server = new rpc.Server(config.rpcUrl);
+  const server = new rpc.Server(config.rpcUrl, { timeout: RPC_TIMEOUT_MS });
   const keypair = Keypair.fromSecret(env.faucetSecret);
   const usdc = new Asset('USDC', config.usdcIssuer);
   const contract = new Contract(config.usdcSac);
   const submit = async (tx: Transaction): Promise<string> => {
     tx.sign(keypair);
-    const sent = await server.sendTransaction(tx);
-    if (sent.status === 'ERROR') throw new Error('faucet transaction rejected');
-    const final = await server.pollTransaction(sent.hash, { attempts: 30 });
-    if (final.status !== 'SUCCESS') throw new Error(`faucet transaction ${final.status}`);
-    return sent.hash;
+    const { hash, status } = await submitAndWait(server, tx);
+    if (status !== 'success') throw new Error(`faucet transaction ${status}`);
+    return hash;
   };
   return {
     address: keypair.publicKey(),

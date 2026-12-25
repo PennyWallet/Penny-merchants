@@ -22,6 +22,7 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { z } from 'zod';
 import { recentOperations } from '../account-activity.js';
+import { describeError, RPC_TIMEOUT_MS, submitAndWait } from '../chain-calls.js';
 import type { ServerEnv } from '../env.js';
 
 /** 2 XLM. Measured on testnet: deploy 0.087 XLM, add a device rule 0.306 XLM (spike notes, R4.07). */
@@ -196,6 +197,7 @@ export function relayRoutes(env: ServerEnv, deps: RelayDeps | undefined): Hono {
       return c.json({ success: true, data: { hash, status: 'confirmed' }, error: null });
     } catch (err) {
       if (err instanceof RelayError) return reply(err.code, err.message);
+      console.error(`[relay] failed: ${describeError(err)}`);
       return reply('RELAYER_UNAVAILABLE', 'Relay failed');
     }
   });
@@ -204,7 +206,7 @@ export function relayRoutes(env: ServerEnv, deps: RelayDeps | undefined): Hono {
 
 /** The real chain: Soroban RPC with the sponsor account as source and fee payer. */
 export function rpcRelayChain(env: ServerEnv, sponsorSecret: string): RelayChain {
-  const server = new rpc.Server(env.config.rpcUrl);
+  const server = new rpc.Server(env.config.rpcUrl, { timeout: RPC_TIMEOUT_MS });
   const sponsor = Keypair.fromSecret(sponsorSecret);
   return {
     async wasmHashOf(contractId) {
@@ -252,15 +254,15 @@ export function rpcRelayChain(env: ServerEnv, sponsorSecret: string): RelayChain
         throw new RelayError('FEE_LIMIT_EXCEEDED', 'Fee above the relay ceiling');
       }
       prepared.sign(sponsor);
-      const sent = await server.sendTransaction(prepared);
-      if (sent.status === 'ERROR' || sent.status === 'TRY_AGAIN_LATER') {
-        throw new RelayError('ONCHAIN_FAILED', `Submission ${sent.status.toLowerCase()}`);
+      const { hash, status } = await submitAndWait(server, prepared);
+      if (status === 'unknown') {
+        throw new RelayError(
+          'ONCHAIN_FAILED',
+          'No answer from the network yet. It may still go through, so check before you try again',
+        );
       }
-      const final = await server.pollTransaction(sent.hash, { attempts: 30 });
-      if (final.status !== 'SUCCESS') {
-        throw new RelayError('ONCHAIN_FAILED', `Transaction ${String(final.status).toLowerCase()}`);
-      }
-      return { hash: sent.hash };
+      if (status !== 'success') throw new RelayError('ONCHAIN_FAILED', `Transaction ${status}`);
+      return { hash };
     },
   };
 }

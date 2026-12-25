@@ -10,11 +10,14 @@ import { getRequestListener } from '@hono/node-server';
 import { Hono } from 'hono';
 import { parseServerEnv } from './env.js';
 import { withForwardedProto } from './forwarded-proto.js';
+import { repeatDroppedReads } from './rpc-fetch.js';
 import { createApp } from './server.js';
 
 function build(): Hono {
   try {
-    return createApp(parseServerEnv(process.env));
+    const env = parseServerEnv(process.env);
+    repeatDroppedReads([env.config.rpcUrl, env.config.horizonUrl]);
+    return createApp(env);
   } catch (e) {
     const message = e instanceof Error ? e.message : 'Invalid environment';
     const broken = new Hono();
