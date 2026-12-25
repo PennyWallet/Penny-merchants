@@ -96,8 +96,9 @@ export function renderDrainStart() {
       </p>
       <p><a class="btn" href="/drain/1">Start the demo</a></p>
       <p class="note">
-        Needs the Penny extension. Close the tab or press Cancel in Penny to stop. To run it again
-        in the same tab, wait a minute. <a class="link" href="/">All demo shops</a>
+        Needs the Penny extension, and only its windows need a click. Close the tab or press Cancel
+        in Penny to stop. To run it again in the same tab, wait a minute.
+        <a class="link" href="/">All demo shops</a>
       </p>`,
   );
 }
