@@ -115,4 +115,14 @@ describe('GET /ai/answer', () => {
     const { mppSecretKey: _off, ...rest } = env;
     expect((await shop({}, rest).app.request('/ai/answer')).status).toBe(503);
   });
+
+  it('answers 502, never a new price, when settling fails with an error', async () => {
+    const settle = () => Promise.reject(new Error('RPC timed out'));
+    const app = aiRoutes(env, { settle } as unknown as FacilitatorClient);
+    const challenge = Challenge.fromResponse(await app.request('/ai/answer'));
+    const res = await app.request('/ai/answer', pay(challenge, SIGNED));
+    expect(res.status).toBe(502);
+    expect(await res.json()).toEqual({ error: 'payment_unconfirmed' });
+    expect(res.headers.get('WWW-Authenticate')).toBeNull();
+  });
 });
