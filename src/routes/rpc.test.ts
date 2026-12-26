@@ -7,7 +7,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { VALID } from '../../test/test-env.js';
 import { parseServerEnv } from '../env.js';
-import { MAX_RPC_BODY, rpcRoutes } from './rpc.js';
+import { vercelVisitor } from '../visitor-limit.js';
+import { MAX_RPC_BODY, RPC_MAX_PER_VISITOR, RPC_WINDOW_MS, rpcRoutes } from './rpc.js';
 
 const env = parseServerEnv(VALID);
 
@@ -87,6 +88,30 @@ describe('POST /rpc', () => {
         )
       ).status,
     ).toBe(502);
+  });
+
+  it('limits each visitor on their own, and nobody without a known address', async () => {
+    let t = 0;
+    const forward = vi.fn(() => Promise.resolve(new Response('{}')));
+    const app = rpcRoutes(env, { forward, visitorOf: vercelVisitor, now: () => t });
+    const send = async (headers: Record<string, string>) =>
+      app.request('/rpc', {
+        method: 'POST',
+        headers,
+        body: '{"jsonrpc":"2.0","id":1,"method":"getLatestLedger"}',
+      });
+    const a = { 'x-real-ip': '203.0.113.1' };
+    for (let i = 0; i < RPC_MAX_PER_VISITOR; i++) expect((await send(a)).status).toBe(200);
+    const refused = await send({ ...a, origin: env.config.pwaOrigin });
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get('retry-after')).toBe('60');
+    // Without this the web app would see a network error instead of the reason.
+    expect(refused.headers.get('access-control-allow-origin')).toBe(env.config.pwaOrigin);
+    expect(forward).toHaveBeenCalledTimes(RPC_MAX_PER_VISITOR);
+    expect((await send({ 'x-real-ip': '203.0.113.2' })).status).toBe(200);
+    expect((await send({})).status).toBe(200);
+    t = RPC_WINDOW_MS;
+    expect((await send(a)).status).toBe(200);
   });
 
   it('allows the PWA origin only (CORS)', async () => {

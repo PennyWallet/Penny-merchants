@@ -24,8 +24,10 @@ import { paidCors } from './routes/paywall.js';
 import { relayRoutes, rpcRelayChain } from './routes/relay.js';
 import { rpcRoutes } from './routes/rpc.js';
 import { repeatDroppedReads } from './rpc-fetch.js';
+import type { VisitorOf } from './visitor-limit.js';
 
-export function createApp(env: ServerEnv): Hono {
+/** `visitorOf` turns on the per-visitor limits; only a host that vouches for the visitor's address passes it. */
+export function createApp(env: ServerEnv, visitorOf?: VisitorOf): Hono {
   const app = new Hono();
   // Every response; each route sets its own CORS.
   app.use('*', async (c, next) => {
@@ -47,14 +49,14 @@ export function createApp(env: ServerEnv): Hono {
   app.route('/', drainRoutes(env, facilitator.client));
   app.route('/', aiRoutes(env, facilitator.client));
   app.route('/', faucetRoutes(env, { chain: rpcFaucetChain(env) }));
-  app.route('/', rpcRoutes(env));
+  app.route('/', rpcRoutes(env, { visitorOf }));
   app.route(
     '/',
     relayRoutes(
       env,
       env.relaySponsorSecret === undefined
         ? undefined
-        : { chain: rpcRelayChain(env, env.relaySponsorSecret) },
+        : { chain: rpcRelayChain(env, env.relaySponsorSecret), visitorOf },
     ),
   );
   app.route('/', healthRoutes(env, { probe, facilitator: facilitator.client }));

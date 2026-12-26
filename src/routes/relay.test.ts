@@ -2,7 +2,9 @@ import { Address, Keypair, rpc, xdr } from '@stellar/stellar-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { VALID } from '../../test/test-env.js';
 import { parseServerEnv } from '../env.js';
+import { vercelVisitor } from '../visitor-limit.js';
 import {
+  RELAY_MAX_PER_VISITOR,
   RELAY_MAX_PER_WINDOW,
   RELAY_WINDOW_MS,
   RelayError,
@@ -215,6 +217,23 @@ describe('POST /relay', () => {
     expect(limited.headers.get('Retry-After')).toBe('60');
     t += RELAY_WINDOW_MS;
     expect((await post(app, body)).status).toBe(200);
+  });
+
+  it(`allows one visitor ${RELAY_MAX_PER_VISITOR} per window and leaves the rest for others`, async () => {
+    const { chain, submit } = fakeChain();
+    const app = relayRoutes(env, { chain, now: () => 0, visitorOf: vercelVisitor });
+    const send = async (ip: string) =>
+      (
+        await app.request('/relay', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-real-ip': ip },
+          body: JSON.stringify({ func: deploy(ACCOUNT_WASM), auth: AUTH }),
+        })
+      ).status;
+    for (let i = 0; i < RELAY_MAX_PER_VISITOR; i++) expect(await send('203.0.113.1')).toBe(200);
+    for (let i = 0; i < 15; i++) expect(await send('203.0.113.1')).toBe(429);
+    expect(submit).toHaveBeenCalledTimes(RELAY_MAX_PER_VISITOR);
+    expect(await send('203.0.113.2')).toBe(200);
   });
 
   it('counts what other server instances sent: refused at the limit, allowed one below, and survives a failed read', async () => {

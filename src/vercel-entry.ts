@@ -12,12 +12,13 @@ import { parseServerEnv } from './env.js';
 import { withForwardedProto } from './forwarded-proto.js';
 import { repeatDroppedReads } from './rpc-fetch.js';
 import { createApp } from './server.js';
+import { vercelVisitor } from './visitor-limit.js';
 
 function build(): Hono {
   try {
     const env = parseServerEnv(process.env);
     repeatDroppedReads([env.config.rpcUrl, env.config.horizonUrl]);
-    return createApp(env);
+    return createApp(env, vercelVisitor);
   } catch (e) {
     const message = e instanceof Error ? e.message : 'Invalid environment';
     const broken = new Hono();

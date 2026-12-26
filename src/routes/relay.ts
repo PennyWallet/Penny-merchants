@@ -12,23 +12,27 @@
  * - the `{xdr}` mode (fee-bumping arbitrary signed transactions) is refused;
  * - a fee ceiling per transaction, one submission at a time, and a global rate limit, counted in memory and
  *   from the sponsor's on-chain history, which every serverless instance shares (D29);
+ * - on the live site, a lower limit per visitor, so one visitor can't use up everyone's (D43);
  * - CORS: the PWA origin only.
  *
  * Roadmap: R4.07 · Req: W1 · Design: ARCHITECTURE.md §8.5, Decision.md D24
  */
 import { TESTNET_PASSPHRASE } from '@penny/core';
 import { Address, Keypair, Operation, rpc, TransactionBuilder, xdr } from '@stellar/stellar-sdk';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { z } from 'zod';
 import { recentOperations } from '../account-activity.js';
 import { describeError, RPC_TIMEOUT_MS, submitAndWait } from '../chain-calls.js';
 import type { ServerEnv } from '../env.js';
+import { visitorLimit, type VisitorOf } from '../visitor-limit.js';
 
 /** 2 XLM. Measured on testnet: deploy 0.087 XLM, add a device rule 0.306 XLM (spike notes, R4.07). */
 export const RELAY_MAX_FEE_STROOPS = 20_000_000;
 export const RELAY_WINDOW_MS = 60_000;
 export const RELAY_MAX_PER_WINDOW = 20;
+/** Half of everyone's share. Setting up a wallet takes 2 or 3; a full test run, about 10 in 4 minutes. */
+export const RELAY_MAX_PER_VISITOR = 10;
 const MAX_AUTH_ENTRIES = 8;
 const MAX_BODY_CHARS = 64_000;
 
@@ -63,6 +67,7 @@ export interface RelayChain {
 
 export interface RelayDeps {
   chain: RelayChain;
+  visitorOf?: VisitorOf | undefined;
   now?: () => number;
 }
 
@@ -144,6 +149,15 @@ export function relayRoutes(env: ServerEnv, deps: RelayDeps | undefined): Hono {
   const app = new Hono();
   let queue: Promise<unknown> = Promise.resolve();
   let window: number[] = [];
+  const visitorAllowed = visitorLimit({
+    max: RELAY_MAX_PER_VISITOR,
+    windowMs: RELAY_WINDOW_MS,
+    now,
+  });
+  const tooMany = (c: Context) => {
+    c.header('Retry-After', String(Math.ceil(RELAY_WINDOW_MS / 1000)));
+    return new RelayError('POOL_CAPACITY', 'Too many relayed transactions; try again in a minute');
+  };
 
   app.use('/relay', cors({ origin: env.config.pwaOrigin, allowMethods: ['POST'] }));
   app.post('/relay', async (c) => {
@@ -172,6 +186,7 @@ export function relayRoutes(env: ServerEnv, deps: RelayDeps | undefined): Hono {
       const func = decode(parsed.data.func, 'func') as xdr.HostFunction;
       const auth = parsed.data.auth.map((a) => decode(a, 'auth') as xdr.SorobanAuthorizationEntry);
       checkAuth(auth);
+      if (!visitorAllowed(deps.visitorOf?.(c.req.raw))) throw tooMany(c);
       await checkHostFunction(func, env.config.accountWasmHash, deps.chain);
 
       // If the history can't be read, the in-memory count still limits this instance.
@@ -182,11 +197,7 @@ export function relayRoutes(env: ServerEnv, deps: RelayDeps | undefined): Hono {
       const t = now();
       window = window.filter((at) => t - at < RELAY_WINDOW_MS);
       if (Math.max(window.length, onChain) >= RELAY_MAX_PER_WINDOW) {
-        c.header('Retry-After', String(Math.ceil(RELAY_WINDOW_MS / 1000)));
-        throw new RelayError(
-          'POOL_CAPACITY',
-          'Too many relayed transactions; try again in a minute',
-        );
+        throw tooMany(c);
       }
       window.push(t);
 
