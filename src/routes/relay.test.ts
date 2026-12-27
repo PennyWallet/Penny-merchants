@@ -1,4 +1,4 @@
-import { Address, Keypair, rpc, xdr } from '@stellar/stellar-sdk';
+import { Address, Keypair, rpc, StrKey, xdr } from '@stellar/stellar-sdk';
 import { describe, expect, it, vi } from 'vitest';
 import { VALID } from '../../test/test-env.js';
 import { parseServerEnv } from '../env.js';
@@ -72,13 +72,15 @@ const AUTH = [SIGNED];
 
 function fakeChain(over: Partial<RelayChain> = {}) {
   const submit = vi.fn<RelayChain['submit']>(() => Promise.resolve({ hash: HASH }));
+  const prepay = vi.fn<RelayChain['prepay']>(() => Promise.resolve());
   const chain: RelayChain = {
     wasmHashOf: (id) => Promise.resolve(id === WALLET ? ACCOUNT_WASM : undefined),
     sentSince: () => Promise.resolve(0),
     submit,
+    prepay,
     ...over,
   };
-  return { chain, submit };
+  return { chain, submit, prepay };
 }
 
 const post = (app: ReturnType<typeof relayRoutes>, body: unknown) =>
@@ -243,6 +245,99 @@ describe('POST /relay', () => {
     expect(await status(() => Promise.resolve(RELAY_MAX_PER_WINDOW))).toBe(429);
     expect(await status(() => Promise.resolve(RELAY_MAX_PER_WINDOW - 1))).toBe(200);
     expect(await status(() => Promise.reject(new Error('horizon down')))).toBe(200);
+  });
+
+  describe('a device limited to approved sellers (D48)', () => {
+    const SELLERS = StrKey.encodeContract(new Uint8Array(32).fill(6) as never);
+    const addDevice = (policy: string) =>
+      xdr.HostFunction.hostFunctionTypeInvokeContract(
+        new xdr.InvokeContractArgs({
+          contractAddress: new Address(WALLET).toScAddress(),
+          functionName: 'add_context_rule',
+          args: [
+            ...[1, 2, 3, 4].map(() => xdr.ScVal.scvVoid()),
+            xdr.ScVal.scvMap([
+              new xdr.ScMapEntry({ key: new Address(policy).toScVal(), val: xdr.ScVal.scvVoid() }),
+            ]),
+          ],
+        }),
+      ).toXDR('base64');
+    const touched = [
+      xdr.LedgerKey.contractData(
+        new xdr.LedgerKeyContractData({
+          contract: new Address(WALLET).toScAddress(),
+          key: xdr.ScVal.scvLedgerKeyContractInstance(),
+          durability: xdr.ContractDataDurability.persistent,
+        }),
+      ),
+    ];
+    const submit = () => Promise.resolve({ hash: HASH, touched });
+
+    it('has its storage paid ahead before the answer, and no other device does', async () => {
+      const { chain, prepay } = fakeChain({ submit });
+      const app = relayRoutes(env, { chain });
+      expect((await post(app, { func: addDevice(SELLERS), auth: AUTH })).status).toBe(200);
+      expect(prepay).toHaveBeenCalledOnce();
+      expect(prepay.mock.calls[0]?.[0]).toHaveLength(2);
+      const limited = addDevice(env.config.spendingLimitPolicy);
+      for (const func of [limited, invoke(WALLET), deploy(ACCOUNT_WASM)])
+        expect((await post(app, { func, auth: AUTH })).status).toBe(200);
+      expect(prepay).toHaveBeenCalledOnce();
+    });
+
+    it('is still added when that fails, and nothing is paid ahead when adding it fails', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const prepay = vi.fn(() => Promise.reject(new RelayError('SIMULATION_FAILED', 'x')));
+      const ok = await result(
+        await post(relayRoutes(env, { chain: fakeChain({ submit, prepay }).chain }), {
+          func: addDevice(SELLERS),
+          auth: AUTH,
+        }),
+      );
+      expect(ok.body).toMatchObject({ success: true, data: { hash: HASH } });
+      expect(prepay).toHaveBeenCalledOnce();
+
+      const failing = fakeChain({
+        submit: () => Promise.reject(new RelayError('ONCHAIN_FAILED', 'x')),
+      });
+      await post(relayRoutes(env, { chain: failing.chain }), {
+        func: addDevice(SELLERS),
+        auth: AUTH,
+      });
+      expect(failing.prepay).not.toHaveBeenCalled();
+      vi.restoreAllMocks();
+    });
+
+    it('does not hold up the answer when the network is slow: the device is already added', async () => {
+      const { chain } = fakeChain({ submit, prepay: () => new Promise<never>(() => undefined) });
+      const app = relayRoutes(env, { chain, payAheadWaitMs: 5 });
+      const { body } = await result(await post(app, { func: addDevice(SELLERS), auth: AUTH }));
+      expect(body).toMatchObject({ success: true, data: { hash: HASH } });
+    });
+
+    it('finishes before the next request is sent: one sponsor account, one sequence number', async () => {
+      const order: string[] = [];
+      let release = () => {};
+      const { chain } = fakeChain({
+        submit: () => (order.push('submit'), Promise.resolve({ hash: HASH, touched })),
+        prepay: () => (
+          order.push('prepay'),
+          new Promise<void>((resolve) => {
+            release = () => {
+              order.push('paid');
+              resolve();
+            };
+          })
+        ),
+      });
+      const app = relayRoutes(env, { chain });
+      const first = post(app, { func: addDevice(SELLERS), auth: AUTH });
+      const second = post(app, { func: invoke(WALLET), auth: AUTH });
+      await vi.waitFor(() => expect(order).toEqual(['submit', 'prepay']));
+      release();
+      await Promise.all([first, second]);
+      expect(order).toEqual(['submit', 'prepay', 'paid', 'submit']);
+    });
   });
 
   it('submits one at a time (one sponsor account, one sequence number)', async () => {
