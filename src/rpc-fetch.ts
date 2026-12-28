@@ -18,7 +18,7 @@ type Fetch = typeof fetch;
 const TRIES = 3;
 /** Without it a dead connection can hang for a minute. */
 const TRY_TIMEOUT_MS = 8_000;
-/** For all tries together. The live shops run in the same region as Horizon. */
+/** For all tries together. Short, because a payment check asks twice and can do without the answer. */
 const LEDGER_TIMES_MS = 1_000;
 
 const overloaded = (status: number) => status === 429 || status >= 500;

@@ -8,7 +8,8 @@
  *   all wallets together get at most 30 claims an hour (D40).
  * - The claim is reserved BEFORE sending, so two concurrent requests for one wallet can't both pay;
  *   a failed send releases it.
- * - Sends run one at a time: they share the faucet account's sequence number.
+ * - Sends run one at a time: they share the faucet account's sequence number. If another server uses that number
+ *   first, the payment is built again; the first one can't land then (D49).
  * - A faucet running low first buys more test USDC with its own test XLM on the testnet DEX (D33), so it doesn't
  *   run dry while it holds XLM. If that fails it still pays from what is left.
  * - An empty faucet answers 503 `faucet_empty` with the faucet's public address, so someone can refill it.
@@ -34,7 +35,13 @@ import { Hono } from 'hono';
 import { cors } from 'hono/cors';
 import { TESTNET_PASSPHRASE } from '@penny/core';
 import { recentOperations } from '../account-activity.js';
-import { describeError, RPC_TIMEOUT_MS, submitAndWait } from '../chain-calls.js';
+import {
+  describeError,
+  retryWhenTaken,
+  RPC_TIMEOUT_MS,
+  submitAndWait,
+  type SubmitStatus,
+} from '../chain-calls.js';
 import type { ServerEnv } from '../env.js';
 
 /** 2 USDC in base units (7 decimals). */
@@ -251,9 +258,11 @@ export function rpcFaucetChain(env: ServerEnv): FaucetChain {
   const keypair = Keypair.fromSecret(env.faucetSecret);
   const usdc = new Asset('USDC', config.usdcIssuer);
   const contract = new Contract(config.usdcSac);
-  const submit = async (tx: Transaction): Promise<string> => {
+  const submit = (tx: Transaction) => {
     tx.sign(keypair);
-    const { hash, status } = await submitAndWait(server, tx);
+    return submitAndWait(server, tx);
+  };
+  const landed = ({ hash, status }: { hash: string; status: SubmitStatus }): string => {
     if (status !== 'success') throw new Error(`faucet transaction ${status}`);
     return hash;
   };
@@ -320,25 +329,29 @@ export function rpcFaucetChain(env: ServerEnv): FaucetChain {
         )
         .setTimeout(60)
         .build();
-      await submit(tx);
+      // Once only: if another server used the number first, it was most likely refilling too.
+      landed(await submit(tx));
     },
     async send(to, amount) {
-      const account = await server.getAccount(keypair.publicKey());
-      const tx = new TransactionBuilder(account, {
-        fee: '100000',
-        networkPassphrase: TESTNET_PASSPHRASE,
-      })
-        .addOperation(
-          contract.call(
-            'transfer',
-            new Address(keypair.publicKey()).toScVal(),
-            new Address(to).toScVal(),
-            nativeToScVal(amount, { type: 'i128' }),
-          ),
-        )
-        .setTimeout(60)
-        .build();
-      return submit(await server.prepareTransaction(tx));
+      const result = await retryWhenTaken(async () => {
+        const account = await server.getAccount(keypair.publicKey());
+        const tx = new TransactionBuilder(account, {
+          fee: '100000',
+          networkPassphrase: TESTNET_PASSPHRASE,
+        })
+          .addOperation(
+            contract.call(
+              'transfer',
+              new Address(keypair.publicKey()).toScVal(),
+              new Address(to).toScVal(),
+              nativeToScVal(amount, { type: 'i128' }),
+            ),
+          )
+          .setTimeout(60)
+          .build();
+        return submit(await server.prepareTransaction(tx));
+      });
+      return landed(result);
     },
   };
 }
