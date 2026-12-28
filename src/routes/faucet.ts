@@ -9,7 +9,8 @@
  * - The claim is reserved BEFORE sending, so two concurrent requests for one wallet can't both pay;
  *   a failed send releases it.
  * - Sends run one at a time: they share the faucet account's sequence number. If another server uses that number
- *   first, the payment is built again; the first one can't land then (D49).
+ *   first, the payment is built again; the first one can't land then. A wallet that asks two servers at once is
+ *   still paid once (D49).
  * - A faucet running low first buys more test USDC with its own test XLM on the testnet DEX (D33), so it doesn't
  *   run dry while it holds XLM. If that fails it still pays from what is left.
  * - An empty faucet answers 503 `faucet_empty` with the faucet's public address, so someone can refill it.
@@ -76,8 +77,11 @@ export interface FaucetChain {
   recentPayments(): Promise<FaucetPayment[]>;
   /** Buys more test USDC with the faucet's own test XLM; rejects if it can't. */
   refill(): Promise<void>;
-  /** Sends `amount` USDC to `to`; resolves to the transaction hash once it succeeded. */
-  send(to: string, amount: bigint): Promise<string>;
+  /**
+   * Sends `amount` USDC to `to`; resolves to the transaction hash once it succeeded, or to nothing if the wallet
+   * holds that much by now because another server paid it first.
+   */
+  send(to: string, amount: bigint): Promise<string | undefined>;
 }
 
 export interface FaucetDeps {
@@ -122,6 +126,17 @@ export function faucetRoutes(env: ServerEnv, deps: FaucetDeps): Hono {
         429,
       );
     };
+    const hasFunds = () => {
+      lastClaimAt.delete(wallet);
+      return c.json(
+        {
+          error: 'has_funds',
+          message:
+            'This wallet still has test USDC. The faucet tops up wallets that hold less than 2 USDC.',
+        },
+        429,
+      );
+    };
     const last = lastClaimAt.get(wallet);
     if (last !== undefined && t - last < CLAIM_INTERVAL_MS) return tooSoon(last);
     lastClaimAt.set(wallet, t); // reserved before sending; released on failure
@@ -156,17 +171,7 @@ export function faucetRoutes(env: ServerEnv, deps: FaucetDeps): Hono {
         403,
       );
     }
-    if (held >= FAUCET_AMOUNT) {
-      lastClaimAt.delete(wallet);
-      return c.json(
-        {
-          error: 'has_funds',
-          message:
-            'This wallet still has test USDC. The faucet tops up wallets that hold less than 2 USDC.',
-        },
-        429,
-      );
-    }
+    if (held >= FAUCET_AMOUNT) return hasFunds();
 
     const paidAt = payments.find((p) => p.to === wallet)?.at;
     if (paidAt !== undefined && t - paidAt < CLAIM_INTERVAL_MS) {
@@ -195,6 +200,7 @@ export function faucetRoutes(env: ServerEnv, deps: FaucetDeps): Hono {
       }
       if (balance < FAUCET_AMOUNT) return { empty: true };
       const tx = await deps.chain.send(wallet, FAUCET_AMOUNT);
+      if (tx === undefined) return { funded: true };
       sentAt.push(t);
       return { tx };
     });
@@ -225,6 +231,7 @@ export function faucetRoutes(env: ServerEnv, deps: FaucetDeps): Hono {
           503,
         );
       }
+      if ('funded' in result) return hasFunds();
       return c.json({ ok: true, amount: FAUCET_AMOUNT.toString(), tx: result.tx });
     } catch (err) {
       console.error(`[faucet] failed: ${describeError(err)}`);
@@ -266,6 +273,24 @@ export function rpcFaucetChain(env: ServerEnv): FaucetChain {
     if (status !== 'success') throw new Error(`faucet transaction ${status}`);
     return hash;
   };
+  async function walletBalance(wallet: string): Promise<bigint> {
+    // Read-only simulation of the USDC contract's balance(); nothing is signed or submitted.
+    const account = await server.getAccount(keypair.publicKey());
+    const tx = new TransactionBuilder(account, {
+      fee: '100',
+      networkPassphrase: TESTNET_PASSPHRASE,
+    })
+      .addOperation(contract.call('balance', new Address(wallet).toScVal()))
+      .setTimeout(30)
+      .build();
+    const sim = await server.simulateTransaction(tx);
+    if (!rpc.Api.isSimulationSuccess(sim) || sim.result === undefined) {
+      throw new Error('balance read failed');
+    }
+    const value: unknown = scValToNative(sim.result.retval);
+    if (typeof value !== 'bigint') throw new Error('unexpected balance value');
+    return value;
+  }
   return {
     address: keypair.publicKey(),
     async balance() {
@@ -278,24 +303,7 @@ export function rpcFaucetChain(env: ServerEnv): FaucetChain {
       const data = (await server.getLedgerEntries(key)).entries[0]?.val;
       return data?.type === 'trustline' ? data.trustLine.balance : 0n;
     },
-    async walletBalance(wallet) {
-      // Read-only simulation of the USDC contract's balance(); nothing is signed or submitted.
-      const account = await server.getAccount(keypair.publicKey());
-      const tx = new TransactionBuilder(account, {
-        fee: '100',
-        networkPassphrase: TESTNET_PASSPHRASE,
-      })
-        .addOperation(contract.call('balance', new Address(wallet).toScVal()))
-        .setTimeout(30)
-        .build();
-      const sim = await server.simulateTransaction(tx);
-      if (!rpc.Api.isSimulationSuccess(sim) || sim.result === undefined) {
-        throw new Error('balance read failed');
-      }
-      const value: unknown = scValToNative(sim.result.retval);
-      if (typeof value !== 'bigint') throw new Error('unexpected balance value');
-      return value;
-    },
+    walletBalance,
     async isPennyWallet(wallet) {
       const key = contractInstanceKey(wallet);
       // A wallet made seconds ago may not have reached every RPC server yet, so look a few times.
@@ -333,8 +341,13 @@ export function rpcFaucetChain(env: ServerEnv): FaucetChain {
       landed(await submit(tx));
     },
     async send(to, amount) {
+      let funded = false;
       const result = await retryWhenTaken(async () => {
         const account = await server.getAccount(keypair.publicKey());
+        // After the account's number, never before: another server's payment to this wallet either shows here or
+        // used that same number, so the two can't both land.
+        funded = (await walletBalance(to)) >= amount;
+        if (funded) return { hash: '', status: 'rejected' as const };
         const tx = new TransactionBuilder(account, {
           fee: '100000',
           networkPassphrase: TESTNET_PASSPHRASE,
@@ -351,7 +364,7 @@ export function rpcFaucetChain(env: ServerEnv): FaucetChain {
           .build();
         return submit(await server.prepareTransaction(tx));
       });
-      return landed(result);
+      return funded ? undefined : landed(result);
     },
   };
 }

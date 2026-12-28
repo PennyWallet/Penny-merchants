@@ -5,8 +5,18 @@
  *
  * Roadmap: R4.06 · Req: M5, W4
  */
-import { Address, Keypair, StrKey, xdr } from '@stellar/stellar-sdk';
-import { describe, expect, it } from 'vitest';
+import {
+  Account,
+  Address,
+  Keypair,
+  nativeToScVal,
+  rpc,
+  StrKey,
+  xdr,
+  type Transaction,
+} from '@stellar/stellar-sdk';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { accountAt } from '../../test/ledger-account.js';
 import { VALID } from '../../test/test-env.js';
 import { parseServerEnv } from '../env.js';
 import {
@@ -16,6 +26,7 @@ import {
   faucetRoutes,
   HOUR_MS,
   REFILL_BELOW,
+  rpcFaucetChain,
   runsWasm,
   type FaucetChain,
 } from './faucet.js';
@@ -34,7 +45,7 @@ function setup(
   walletHolds = 0n,
   paidAgo?: number,
   refillAdds = 0n,
-  more: { deployed?: boolean; othersPaidAgo?: number[] } = {},
+  more: { deployed?: boolean; othersPaidAgo?: number[]; paidMeanwhile?: boolean } = {},
 ) {
   let t = START;
   const sent: Array<{ to: string; amount: bigint }> = [];
@@ -62,6 +73,7 @@ function setup(
     send: async (to, amount) => {
       await new Promise((r) => setTimeout(r, 5));
       if (fail) throw new Error('rpc down');
+      if (more.paidMeanwhile) return undefined;
       held -= amount;
       sent.push({ to, amount });
       return `tx${sent.length}`;
@@ -233,12 +245,84 @@ describe('POST /faucet', () => {
     for (const w of wallets(CLAIMS_PER_HOUR + 1)) expect((await f.claim(w)).status).toBe(502);
   });
 
+  it('says the wallet has funds when another server paid it meanwhile, and does not count that', async () => {
+    const f = setup(100n * FAUCET_AMOUNT, false, 0n, undefined, 0n, { paidMeanwhile: true });
+    for (const w of wallets(CLAIMS_PER_HOUR + 1)) {
+      const res = await f.claim(w);
+      expect(res.status).toBe(429);
+      expect(await res.json()).toMatchObject({ error: 'has_funds' });
+    }
+  });
+
   it('allows the PWA origin only (CORS)', async () => {
     const f = setup();
     const ok = await f.claim(WALLET, { Origin: env.config.pwaOrigin });
     expect(ok.headers.get('Access-Control-Allow-Origin')).toBe(env.config.pwaOrigin);
     const other = await f.claim(OTHER, { Origin: 'https://evil.example' });
     expect(other.headers.get('Access-Control-Allow-Origin')).toBeNull();
+  });
+});
+
+describe('paying while another server pays from the same account', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  /** A ledger where the other server's payment lands right after our first look at the wallet. */
+  function ledger(otherPays: string) {
+    vi.useFakeTimers();
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const address = Keypair.fromSecret(env.faucetSecret).publicKey();
+    let used = 1n; // the last number the faucet's account used
+    let held = 0n;
+    let other: string | undefined = otherPays;
+    const server = rpc.Server.prototype;
+    vi.spyOn(server, 'getAccount').mockImplementation(() =>
+      Promise.resolve(new Account(address, String(used))),
+    );
+    vi.spyOn(server, 'simulateTransaction').mockImplementation(() => {
+      const retval = nativeToScVal(held, { type: 'i128' });
+      if (other !== undefined) {
+        used++;
+        if (other === WALLET) held += FAUCET_AMOUNT;
+        other = undefined;
+      }
+      return Promise.resolve({ transactionData: {}, result: { retval } } as never);
+    });
+    vi.spyOn(server, 'prepareTransaction').mockImplementation((tx) =>
+      Promise.resolve(tx as Transaction),
+    );
+    vi.spyOn(server, 'sendTransaction').mockImplementation((tx) => {
+      const lands = BigInt((tx as Transaction).sequence) === used + 1n;
+      if (lands) {
+        used++;
+        held += FAUCET_AMOUNT;
+      }
+      return Promise.resolve({ status: lands ? 'PENDING' : 'TRY_AGAIN_LATER' } as never);
+    });
+    vi.spyOn(server, 'getTransaction').mockResolvedValue({ status: 'SUCCESS' } as never);
+    vi.spyOn(server, 'getLedgerEntries').mockImplementation(() =>
+      Promise.resolve(accountAt(address, used, 100)),
+    );
+    return { held: () => held };
+  }
+  async function pay() {
+    const sent = rpcFaucetChain(env).send(WALLET, FAUCET_AMOUNT);
+    await vi.runAllTimersAsync();
+    return sent;
+  }
+
+  it('pays a wallet once when it asked both servers at the same moment', async () => {
+    const chain = ledger(WALLET);
+    expect(await pay()).toBeUndefined();
+    expect(chain.held()).toBe(FAUCET_AMOUNT);
+  });
+
+  it('tries again when the other server paid someone else', async () => {
+    const chain = ledger(OTHER);
+    expect(await pay()).toMatch(/^[0-9a-f]{64}$/);
+    expect(chain.held()).toBe(FAUCET_AMOUNT);
   });
 });
 
