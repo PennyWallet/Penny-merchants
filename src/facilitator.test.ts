@@ -119,6 +119,7 @@ describe('facilitator policy-event tolerance', () => {
     const env = parseServerEnv(VALID);
     const { client, scheme: s } = createFacilitator(env);
     expect(s.maxTransactionFeeStroops).toBe(env.facilitatorMaxFeeStroops);
+    expect(s.rpcConfig).toEqual({ url: env.config.rpcUrl, horizonUrl: env.config.horizonUrl });
     const supported = await client.getSupported();
     expect(supported.kinds.map((k) => k.network)).toContain('stellar:testnet');
   });

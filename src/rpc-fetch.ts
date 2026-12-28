@@ -6,13 +6,20 @@
  * Only reads are repeated. `sendTransaction` passes through once: whoever sends must check the chain before
  * deciding (chain-calls.ts does; Penny's client does after a facilitator's answer, D32).
  *
- * Roadmap: R9.49 · Design: ARCHITECTURE.md §8.5
+ * One read is cut short instead: the x402 library asks Horizon for ledger times in every payment check and falls
+ * back without them, and three 8 s tries there, twice a payment, made buyers wait (Decision.md T34).
+ *
+ * Roadmap: R9.49, R9.90 · Design: ARCHITECTURE.md §8.5
  */
+import { limitLedgerTimesWait, type PennyConfig } from '@penny/core';
+
 type Fetch = typeof fetch;
 
 const TRIES = 3;
 /** Without it a dead connection can hang for a minute. */
 const TRY_TIMEOUT_MS = 8_000;
+/** For all tries together. The live shops run in the same region as Horizon. */
+const LEDGER_TIMES_MS = 1_000;
 
 const overloaded = (status: number) => status === 429 || status >= 500;
 
@@ -72,6 +79,10 @@ export function retryingFetch(
 }
 
 /** Called once by each server entry, before anything talks to Stellar. */
-export function repeatDroppedReads(services: readonly string[]): void {
-  globalThis.fetch = retryingFetch(globalThis.fetch, services);
+export function repeatDroppedReads({
+  rpcUrl,
+  horizonUrl,
+}: Pick<PennyConfig, 'rpcUrl' | 'horizonUrl'>): void {
+  globalThis.fetch = retryingFetch(globalThis.fetch, [rpcUrl, horizonUrl]);
+  limitLedgerTimesWait(horizonUrl, LEDGER_TIMES_MS);
 }

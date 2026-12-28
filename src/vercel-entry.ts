@@ -17,7 +17,7 @@ import { vercelVisitor } from './visitor-limit.js';
 function build(): Hono {
   try {
     const env = parseServerEnv(process.env);
-    repeatDroppedReads([env.config.rpcUrl, env.config.horizonUrl]);
+    repeatDroppedReads(env.config);
     return createApp(env, vercelVisitor);
   } catch (e) {
     const message = e instanceof Error ? e.message : 'Invalid environment';
