@@ -1,11 +1,11 @@
 /**
  * Storage rent, paid ahead for a device that may pay only approved sellers (Decision.md D48).
  *
- * A smart account renews its storage inside the first transaction that reads it each day, so that payment costs
- * more: on testnet about 20,000 stroops, plus some 25,000 for every day since the last one (2026-12-27). The shop's
- * facilitator pays, and the standard x402 one refuses anything over 50,000. Such a device is the kind that pays
- * shops with a standard facilitator, so after two quiet days they would turn it away. Renewed far ahead when the
- * device is added, its payments carry no rent for about two months.
+ * A smart account renews its storage inside the payment that reads it. A new device's storage lasts 7 days and its
+ * first payment renews it to 30, so that one declares about 390,000 stroops instead of 23,000. After that, each day
+ * without a payment adds some 25,000 (testnet, 2026-12-28). The shop's facilitator pays, and by default the x402 one
+ * refuses anything over 50,000. Such a device is the kind that pays those shops, so they would turn away its first
+ * payment. Renewed far ahead when the device is added, its payments carry no rent for about two months.
  *
  * Roadmap: R9.78 · Req: L8 · Design: ARCHITECTURE.md §8.5
  */
