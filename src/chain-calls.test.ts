@@ -174,4 +174,11 @@ describe('describeError', () => {
     });
     expect(describeError(e)).toBe('Error: fetch failed (ECONNRESET)');
   });
+
+  it("names the RPC's own errors, which the SDK throws as plain objects", () => {
+    expect(describeError({ code: -32603, message: 'internal error' })).toBe(
+      'RPC error -32603: internal error',
+    );
+    expect(describeError('odd')).toBe('unknown error');
+  });
 });

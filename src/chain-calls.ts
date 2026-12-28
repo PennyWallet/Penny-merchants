@@ -34,7 +34,11 @@ export function isDropped(e: unknown): boolean {
 
 /** What went wrong, for the server log: name, message and network code only, never the request or its signatures. */
 export function describeError(e: unknown): string {
-  if (!(e instanceof Error)) return 'unknown error';
+  if (!(e instanceof Error)) {
+    // The Stellar SDK throws the RPC's own errors as plain {code, message} objects.
+    const isRpcError = typeof e === 'object' && e !== null && 'code' in e && 'message' in e;
+    return isRpcError ? `RPC error ${String(e.code)}: ${String(e.message)}` : 'unknown error';
+  }
   const cause: unknown = e.cause;
   const source = typeof cause === 'object' && cause !== null && 'code' in cause ? cause : e;
   const code: unknown = 'code' in source ? source.code : undefined;
