@@ -93,7 +93,7 @@ export function createFacilitator(env: ServerEnv): Facilitator {
   const scheme = new ExactStellarScheme(
     [createEd25519Signer(env.facilitatorSecret, config.network)],
     {
-      rpcConfig: { url: config.rpcUrl },
+      rpcConfig: { url: config.rpcUrl, horizonUrl: config.horizonUrl },
       maxTransactionFeeStroops: env.facilitatorMaxFeeStroops,
     },
   );

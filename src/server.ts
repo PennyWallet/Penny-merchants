@@ -81,7 +81,7 @@ export function createApp(env: ServerEnv, visitorOf?: VisitorOf): Hono {
 /** Loads the hub's .env (never printed), validates it, and starts listening. */
 export function start(processEnv: NodeJS.ProcessEnv = process.env): ReturnType<typeof serve> {
   const env = parseServerEnv(processEnv);
-  repeatDroppedReads([env.config.rpcUrl, env.config.horizonUrl]);
+  repeatDroppedReads(env.config);
   const app = createApp(env);
   return serve({ fetch: app.fetch, port: env.port }, (info) => {
     console.log(`Penny merchants on http://localhost:${info.port} (stellar:testnet)`);

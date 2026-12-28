@@ -1,6 +1,6 @@
 import { Keypair, rpc } from '@stellar/stellar-sdk';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { retryingFetch } from './rpc-fetch.js';
+import { repeatDroppedReads, retryingFetch } from './rpc-fetch.js';
 
 const RPC = 'https://rpc.example';
 const call = (method: string) => ({
@@ -78,5 +78,28 @@ describe('retryingFetch', () => {
     const address = Keypair.random().publicKey();
     await expect(new rpc.Server(RPC).getAccount(address)).rejects.toThrow('Account not found');
     expect(down.real).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('repeatDroppedReads', () => {
+  it('gives a silent Horizon one second for ledger times, not three tries, and still repeats the rest', async () => {
+    const horizonUrl = 'https://horizon.example';
+    const real = vi.fn<typeof fetch>((input, init) =>
+      (input as Request).url.includes('/ledgers')
+        ? new Promise((_ok, no) => {
+            init?.signal?.addEventListener('abort', () => no(init.signal?.reason));
+          })
+        : Promise.reject(drop()),
+    );
+    vi.stubGlobal('fetch', real);
+    repeatDroppedReads({ rpcUrl: RPC, horizonUrl });
+
+    const started = Date.now();
+    await expect(fetch(`${horizonUrl}/ledgers?limit=20&order=desc`)).rejects.toThrow(/timeout/i);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(real).toHaveBeenCalledTimes(1);
+
+    await expect(fetch(RPC, call('getHealth'))).rejects.toThrow('fetch failed');
+    expect(real).toHaveBeenCalledTimes(4);
   });
 });
