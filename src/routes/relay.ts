@@ -35,7 +35,7 @@ import { Hono, type Context } from 'hono';
 import { cors } from 'hono/cors';
 import { z } from 'zod';
 import { recentOperations } from '../account-activity.js';
-import { describeError, RPC_TIMEOUT_MS, submitAndWait } from '../chain-calls.js';
+import { describeError, retryWhenTaken, RPC_TIMEOUT_MS, submitAndWait } from '../chain-calls.js';
 import type { ServerEnv } from '../env.js';
 import { PREPAID_LEDGERS, storageToPrepay } from '../prepaid-storage.js';
 import { visitorLimit, type VisitorOf } from '../visitor-limit.js';
@@ -250,6 +250,7 @@ export function relayRoutes(env: ServerEnv, deps: RelayDeps | undefined): Hono {
       window.push(t);
 
       // One at a time: the sponsor is a single account, so parallel submits would race its sequence number.
+      // Other servers can still race it; `retryWhenTaken` handles that (D49).
       const sent = queue.then(() => deps.chain.submit(func, auth));
       const settled = sent.then((done) => payAhead(deps.chain, env, func, done.touched ?? []));
       queue = settled.catch(() => undefined);
@@ -284,26 +285,34 @@ export function rpcRelayChain(env: ServerEnv, sponsorSecret: string): RelayChain
   async function sponsorTx(
     build: (b: TransactionBuilder) => TransactionBuilder,
   ): Promise<{ hash: string; tx: Transaction }> {
-    const account = await server.getAccount(sponsor.publicKey());
-    const draft = build(
-      new TransactionBuilder(account, { fee: '100', networkPassphrase: TESTNET_PASSPHRASE }),
-    )
-      .setTimeout(60)
-      .build();
-    const sim = await server.simulateTransaction(draft);
-    if (rpc.Api.isSimulationError(sim)) {
-      throw new RelayError('SIMULATION_FAILED', 'Simulation failed');
-    }
-    const tx = rpc.assembleTransaction(draft, sim).build();
-    if (Number(tx.fee) > RELAY_MAX_FEE_STROOPS) {
-      throw new RelayError('FEE_LIMIT_EXCEEDED', 'Fee above the relay ceiling');
-    }
-    tx.sign(sponsor);
-    const { hash, status } = await submitAndWait(server, tx);
+    const { hash, status, tx } = await retryWhenTaken(async () => {
+      const account = await server.getAccount(sponsor.publicKey());
+      const draft = build(
+        new TransactionBuilder(account, { fee: '100', networkPassphrase: TESTNET_PASSPHRASE }),
+      )
+        .setTimeout(60)
+        .build();
+      const sim = await server.simulateTransaction(draft);
+      if (rpc.Api.isSimulationError(sim)) {
+        throw new RelayError('SIMULATION_FAILED', 'Simulation failed');
+      }
+      const tx = rpc.assembleTransaction(draft, sim).build();
+      if (Number(tx.fee) > RELAY_MAX_FEE_STROOPS) {
+        throw new RelayError('FEE_LIMIT_EXCEEDED', 'Fee above the relay ceiling');
+      }
+      tx.sign(sponsor);
+      return { ...(await submitAndWait(server, tx)), tx };
+    });
     if (status === 'unknown') {
       throw new RelayError(
         'ONCHAIN_FAILED',
         'No answer from the network yet. It may still go through, so check before you try again',
+      );
+    }
+    if (status === 'taken') {
+      throw new RelayError(
+        'POOL_CAPACITY',
+        'Too many people at once, and nothing was changed. Try again in a minute',
       );
     }
     if (status !== 'success') throw new RelayError('ONCHAIN_FAILED', `Transaction ${status}`);

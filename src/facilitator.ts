@@ -11,15 +11,19 @@
  * The tolerance wraps a method the typings mark private, pinned to @x402/stellar 2.34.x. If the method
  * disappears, building the facilitator throws (and a unit test fails) instead of silently skipping the filter.
  *
- * Roadmap: R4.12, R2.13 · Req: M1, M3 · Design: ARCHITECTURE.md §8.4, Decision.md D23
+ * Several servers can run this at once with the same fee key; settle.ts keeps their payments from being lost (D49).
+ *
+ * Roadmap: R4.12, R2.13, R9.91 · Req: M1, M3 · Design: ARCHITECTURE.md §8.5, Decision.md D23
  */
 import { x402Facilitator } from '@x402/core/facilitator';
 import type { FacilitatorClient } from '@x402/core/server';
 import type { Network, SupportedResponse } from '@x402/core/types';
 import { createEd25519Signer } from '@x402/stellar';
 import { ExactStellarScheme } from '@x402/stellar/exact/facilitator';
-import { Address, scValToNative, xdr } from '@stellar/stellar-sdk';
+import { Address, rpc, scValToNative, xdr } from '@stellar/stellar-sdk';
+import { RPC_TIMEOUT_MS } from './chain-calls.js';
 import type { ServerEnv } from './env.js';
+import { createSettling } from './settle.js';
 
 export const POLICY_EVENT = 'spending_limit_enforced';
 const PATCHED_METHOD = 'validateSimulationEvents';
@@ -90,21 +94,25 @@ export interface Facilitator {
 
 export function createFacilitator(env: ServerEnv): Facilitator {
   const { config } = env;
-  const scheme = new ExactStellarScheme(
-    [createEd25519Signer(env.facilitatorSecret, config.network)],
-    {
-      rpcConfig: { url: config.rpcUrl, horizonUrl: config.horizonUrl },
-      maxTransactionFeeStroops: env.facilitatorMaxFeeStroops,
-    },
+  const settling = createSettling(
+    createEd25519Signer(env.facilitatorSecret, config.network),
+    new rpc.Server(config.rpcUrl, { timeout: RPC_TIMEOUT_MS }),
   );
+  const scheme = new ExactStellarScheme([settling.signer], {
+    rpcConfig: { url: config.rpcUrl, horizonUrl: config.horizonUrl },
+    maxTransactionFeeStroops: env.facilitatorMaxFeeStroops,
+  });
   tolerateSpendingLimitEvents(scheme, config.spendingLimitPolicy);
+  settling.attach(scheme);
   const facilitator = new x402Facilitator().register(config.network, scheme);
-  // One settle at a time: they share the fee account's sequence number.
+  // One settle at a time: they share the fee account's sequence number. Other servers share it too: see settle.ts.
   let queue: Promise<unknown> = Promise.resolve();
   const client: FacilitatorClient = {
     verify: (payload, requirements) => facilitator.verify(payload, requirements),
     settle: (payload, requirements) => {
-      const run = queue.then(() => facilitator.settle(payload, requirements));
+      const run = queue.then(() =>
+        settling.settle(() => facilitator.settle(payload, requirements)),
+      );
       queue = run.catch(() => undefined);
       return run;
     },
